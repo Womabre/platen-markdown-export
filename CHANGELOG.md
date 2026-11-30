@@ -26,7 +26,7 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - **Output cut at 8 KB under Node 20 on macOS.** A run whose whole result is
-  text (`--frontmatter-schema`, `--init`, `--list-* --json`, `--inspect`)
+  text (`--frontmatter-schema`, `--init`, `--list-* --json`, a usage error)
   exited straight after writing it, and a reader that drained the pipe slowly
   got the first 8 KB and exit 0: a cut JSON document or half a template, as a
   success. The CLI now exits once stdout and stderr have flushed.

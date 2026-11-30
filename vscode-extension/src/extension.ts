@@ -1454,7 +1454,7 @@ function registerMcpServer(context: vscode.ExtensionContext): void {
 
     context.subscriptions.push(
         vscode.workspace.onDidChangeConfiguration(e => {
-            if (['mcp.enabled', 'themePaths', 'cliPath', 'nodePath', 'env']
+            if (['mcp.enabled', 'themePaths', 'cliPath', 'nodePath', 'env', 'infographicIcons']
                 .some(k => e.affectsConfiguration(`platenMarkdownExport.${k}`))) changed.fire();
         }),
         vscode.workspace.onDidChangeWorkspaceFolders(() => changed.fire()),

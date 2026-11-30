@@ -24,7 +24,11 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the document, passed the CLI's string compare and the export overwrote the
   Markdown with HTML. An explicit `output` now needs a single `mode` and the
   matching extension, refuses an existing file without `overwrite`, and no
-  export lands on the document (compared by file identity, not by name).
+  export lands on the document (compared by file identity, not by name). An
+  existing output, explicit or derived, is judged by its real target: a
+  symlink that leads to a Markdown document or to a different kind of file is
+  refused, so an export cannot replace another document through it.
+  `validate_document` applies the same checks.
   `export_document` is now marked destructive for clients that confirm such
   calls.
 - **Stopping the server or cancelling a call left the CLI running.** Runs live
@@ -39,8 +43,8 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   server's working directory like every other path; a missing `directory` is
   reported as such instead of as a spawn error; a `PLATEN_CLI` that is not a
   CLI build fails with a clear message.
-- `npm test` names its test file: the directory form fails on Node 22, which
-  CI runs.
+- `npm test` passes its test files as a glob: the directory form fails on
+  Node 22, which CI runs.
 
 ## [0.1.0] - 2026-11-30
 

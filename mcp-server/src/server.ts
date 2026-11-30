@@ -79,6 +79,38 @@ export function createServer(opts: ServerOptions): McpServer {
     /** A theme or template value: a name passes through, a path resolves like every other path. */
     const nameOrPath = (v: string) => (/[\\/]/.test(v) || v.startsWith('.') ? abs(v) : v);
 
+    /**
+     * Why a path an export would write to is unsafe, or null when it is fine.
+     *
+     * A path that already exists is judged by what it really is: a symlink
+     * named `out.html` that points at someone's `notes.md` would otherwise be
+     * written through, replacing a document the agent never named. So the real
+     * target must be the same kind of file as the name says, must not be a
+     * Markdown document, and must not be the document being exported.
+     */
+    function unsafeTarget(target: string, source: string): string | null {
+        if (!fs.existsSync(target)) return null;
+        if (sameFile(target, source)) return `it is the document itself (${target})`;
+        const real = fs.realpathSync(target);
+        if (/\.(md|markdown)$/i.test(real)) return `${target} leads to the Markdown document ${real}`;
+        if (path.extname(real).toLowerCase() !== path.extname(target).toLowerCase())
+            return `${target} leads to ${real}, a different kind of file`;
+        return null;
+    }
+
+    /** The checks an explicit output gets, shared by export and validate so both answer the same. */
+    function explicitOutputProblem(a: { output?: string; mode?: string[]; overwrite?: boolean }, source: string): string | null {
+        if (!a.output) return null;
+        const target = abs(a.output);
+        if (a.mode?.length !== 1) return 'output names one file, so it needs mode with exactly one value.';
+        const ext = a.mode[0] === 'html' ? '.html' : '.pdf';
+        if (path.extname(target).toLowerCase() !== ext) return `A ${a.mode[0]} export writes ${ext}: ${target}`;
+        const unsafe = unsafeTarget(target, source);
+        if (unsafe) return `Refusing output: ${unsafe}.`;
+        if (fs.existsSync(target) && !a.overwrite) return `${target} already exists. Pass overwrite: true to replace it.`;
+        return null;
+    }
+
     /** The same file on disk (through symlinks and case-insensitive names), not just the same string. */
     function sameFile(a: string, b: string): boolean {
         try {
@@ -162,16 +194,10 @@ export function createServer(opts: ServerOptions): McpServer {
         if (a.releaseNote && !a.release) return failure('releaseNote only applies with release: true.');
 
         // An explicit output is a path an agent chose, so it gets the checks
-        // the default name never needs: one mode, the matching extension, never
-        // the document itself, and no silent overwrite.
-        if (a.output) {
-            const target = abs(a.output);
-            if (a.mode?.length !== 1) return failure('output names one file, so it needs mode with exactly one value.');
-            const ext = a.mode[0] === 'html' ? '.html' : '.pdf';
-            if (path.extname(target).toLowerCase() !== ext) return failure(`A ${a.mode[0]} export writes ${ext}: ${target}`);
-            if (sameFile(target, file)) return failure(`output is the document itself: ${target}`);
-            if (fs.existsSync(target) && !a.overwrite) return failure(`${target} already exists. Pass overwrite: true to replace it.`);
-        }
+        // the default name never needs: one mode, the matching extension, a
+        // safe real target, and no silent overwrite.
+        const outputProblem = explicitOutputProblem(a, file);
+        if (outputProblem) return failure(outputProblem);
 
         const args = renderArgs(a);
         if (a.dpi) args.push('--dpi', String(a.dpi));
@@ -187,9 +213,12 @@ export function createServer(opts: ServerOptions): McpServer {
         const planned = parseWouldWrite(plan.stdout).map(o => path.resolve(cwd, o.path));
         if (planned.length === 0)
             return text({ exported: false, reason: 'The document sets no Mode, so there is nothing to export. Pass mode to choose one.' });
-        // Whatever the CLI derived, an export never lands on the source document.
-        const onSource = planned.find(p => sameFile(p, file));
-        if (onSource) return failure(`Refusing to export: the output would replace the document itself (${onSource}).`);
+        // Whatever the CLI derived, an export never lands on the source document
+        // or, through a symlink, on any other document.
+        for (const p of planned) {
+            const unsafe = unsafeTarget(p, file);
+            if (unsafe) return failure(`Refusing to export: ${unsafe}.`);
+        }
 
         const started = Date.now();
         if (a.strict) args.push('--strict');
@@ -215,12 +244,21 @@ export function createServer(opts: ServerOptions): McpServer {
         description:
             'Dry-run an export: checks the theme, style, colours, assets, includes, Mermaid/WeasyPrint availability and ' +
             'output paths, and reports what it would write. Renders nothing and writes nothing.',
-        inputSchema: { path: docPath, mode, theme, themePath, output, pdfVariant },
+        inputSchema: {
+            path: docPath, mode, theme, themePath, output, pdfVariant,
+            overwrite: z.boolean().optional().describe('Judge output as export_document would with overwrite set.'),
+        },
         annotations: { readOnlyHint: true, openWorldHint: false },
     }, guarded(async (a, signal) => {
         const file = existingDocument(a.path);
+        const outputProblem = explicitOutputProblem(a, file);
+        if (outputProblem) return failure(outputProblem);
         const r = await run([...renderArgs(a), '--no-bump', '--dry-run', file], { cwd: path.dirname(file), timeoutMs: quickTimeoutMs, signal });
         if (failed(r)) return cliFailure('Validation', r);
+        for (const o of parseWouldWrite(r.stdout)) {
+            const unsafe = unsafeTarget(path.resolve(path.dirname(file), o.path), file);
+            if (unsafe) return failure(`The export would be refused: ${unsafe}.`);
+        }
         return text({
             ok: true,
             wouldWrite: parseWouldWrite(r.stdout),

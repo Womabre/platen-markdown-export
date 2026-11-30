@@ -163,6 +163,34 @@ describe('platen MCP server', () => {
         assert.ok(fs.statSync(path.join(dir, 'taken.html')).size > 1000);
     });
 
+    it('never writes through a symlink onto another document', async () => {
+        fs.writeFileSync(path.join(dir, 'notes.md'), '# my notes\n');
+        fs.symlinkSync(path.join(dir, 'notes.md'), path.join(dir, 'other-link.html'));
+        const r = await call('export_document', { path: 'doc.md', mode: ['html'], output: 'other-link.html', overwrite: true });
+        assert.equal(r.isError, true, r.content[0].text);
+        assert.equal(fs.readFileSync(path.join(dir, 'notes.md'), 'utf8'), '# my notes\n');
+    });
+
+    it('never writes through a derived output name that is a symlink to a document', async () => {
+        // doc.md at Revision 2 derives doc_Rev2.html; make that name point at a document.
+        fs.rmSync(path.join(dir, 'doc_Rev2.html'), { force: true });
+        fs.writeFileSync(path.join(dir, 'keep.md'), '# keep\n');
+        fs.symlinkSync(path.join(dir, 'keep.md'), path.join(dir, 'doc_Rev2.html'));
+        try {
+            const r = await call('export_document', { path: 'doc.md' });
+            assert.equal(r.isError, true, r.content[0].text);
+            assert.equal(fs.readFileSync(path.join(dir, 'keep.md'), 'utf8'), '# keep\n');
+        } finally {
+            fs.rmSync(path.join(dir, 'doc_Rev2.html'), { force: true });
+        }
+    });
+
+    it('validates an explicit output with the same rules the export applies', async () => {
+        const r = await call('validate_document', { path: 'doc.md', mode: ['pdf', 'html'], output: 'x.pdf' });
+        assert.equal(r.isError, true);
+        assert.match(r.content[0].text, /exactly one value/);
+    });
+
     it('reports a missing folder plainly', async () => {
         const r = await call('list_themes', { directory: 'no/such/folder' });
         assert.equal(r.isError, true);

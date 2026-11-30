@@ -117,9 +117,10 @@ someone else's repository and saving a Markdown file with a `Mode:` key ran
 
 **"User only"** is VS Code's `machine` scope: the setting can be changed in your
 own User Settings, and a repository cannot set it from `.vscode/settings.json`.
-Those four decide *which program runs, with what arguments, in what
-environment* — `env` alone reaches `NODE_OPTIONS` — so they are not something a
-project you cloned gets to choose. The per-project knobs that only steer the
+`cliPath`, `nodePath`, `extraArgs` and `env` decide *which program runs, with
+what arguments, in what environment* — `env` alone reaches `NODE_OPTIONS` — and
+`mcp.enabled` decides whether that program is offered to AI agents, so none of
+them is something a project you cloned gets to choose. The per-project knobs that only steer the
 export (theme, mode, stylesheet, DPI) stay workspace-settable, which is what
 committing them to a repository is for.
 

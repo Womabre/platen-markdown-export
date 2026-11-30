@@ -11,7 +11,7 @@
   },
   "scripts": {
     "build": "tsc --project tsconfig.json",
-    "test": "npm run build && node --test out/tests/server.test.js",
+    "test": "npm run build && node --test out/tests/*.test.js",
     "start": "node out/index.js",
     "bundle": "esbuild src/index.ts --bundle --platform=node --target=node20 --format=cjs --legal-comments=none --outfile=bundle/index.js"
   },
