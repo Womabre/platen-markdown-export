@@ -12,6 +12,7 @@ import {
     DEFAULT_INFOGRAPHIC_ICONS, WEAVEFOX_WARNING,
     parseSetupStatus, dependenciesWithoutNode, joinNames, dependencyPromptMessage,
     shouldAskAboutDependencies, nodeInstallFailure, installResultMessage, missingKey, type Dependency,
+    mcpServerScript, mcpServerEnv,
 } from './core';
 import { loadPreviewKit, previewMarkdownItPlugin, type PreviewHost, type PreviewKit } from './preview';
 import { newDocument, frontmatterWizard, type WizardHost } from './wizard';
@@ -107,6 +108,10 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
         queryCli,
         listThemes: (anchor) => listThemes(context, anchor),
     }));
+
+    // The MCP server, offered to VS Code's MCP clients (Copilot agent mode and
+    // others) with nothing to configure. Only where the editor has the API.
+    registerMcpServer(context);
 
     // Zero-config auto-export: saving a Markdown document that asked to be
     // exported runs the same export the "Export" command would, with no
@@ -1394,4 +1399,57 @@ async function releaseDocument(context: vscode.ExtensionContext, uri?: vscode.Ur
     }
 
     await runExport(context, target, null, { release: true, releaseNote: note });
+}
+
+
+// ── MCP server ────────────────────────────────────────────────────────────────
+
+/**
+ * Offers the bundled MCP server (`mcp-server/`) to VS Code.
+ *
+ * The API landed in VS Code 1.101; this extension still supports 1.85, so it is
+ * looked up at runtime and an older editor simply gets no server. The server
+ * drives the same CLI the export commands resolve, with the same Node, the
+ * same `env` setting and the same theme folders.
+ */
+function registerMcpServer(context: vscode.ExtensionContext): void {
+    const lm = (vscode as { lm?: Partial<typeof vscode.lm> }).lm;
+    if (typeof lm?.registerMcpServerDefinitionProvider !== 'function'
+        || typeof (vscode as { McpStdioServerDefinition?: unknown }).McpStdioServerDefinition !== 'function') return;
+
+    const changed = new vscode.EventEmitter<void>();
+    context.subscriptions.push(changed, lm.registerMcpServerDefinitionProvider('platenMarkdownExport.mcp', {
+        onDidChangeMcpServerDefinitions: changed.event,
+        provideMcpServerDefinitions: () => {
+            const cfg = vscode.workspace.getConfiguration('platenMarkdownExport');
+            if (cfg.get<boolean>('mcp.enabled') === false) return [];
+
+            const script = mcpServerScript(context.extensionPath, p => fs.existsSync(p));
+            if (!script) return [];
+
+            const folder = vscode.workspace.workspaceFolders?.[0];
+            const cli = resolveCli(context, folder?.uri ?? context.extensionUri);
+            const env = mcpServerEnv({
+                env: cfg.get<Record<string, string>>('env') ?? {},
+                themePaths: cfg.get<string[]>('themePaths'),
+                cliScript: cli?.baseArgs[0] ?? null,
+                inheritedThemePath: process.env.EXPORT_THEME_PATH,
+            });
+
+            const def = new vscode.McpStdioServerDefinition(
+                'Platen Markdown Export', cfg.get<string>('nodePath') || 'node', [script], env,
+                String(context.extension.packageJSON.version));
+            // Relative document paths resolve against the open folder.
+            if (folder) def.cwd = folder.uri;
+            return [def];
+        },
+    }));
+
+    context.subscriptions.push(
+        vscode.workspace.onDidChangeConfiguration(e => {
+            if (['mcp.enabled', 'themePaths', 'cliPath', 'nodePath', 'env']
+                .some(k => e.affectsConfiguration(`platenMarkdownExport.${k}`))) changed.fire();
+        }),
+        vscode.workspace.onDidChangeWorkspaceFolders(() => changed.fire()),
+    );
 }

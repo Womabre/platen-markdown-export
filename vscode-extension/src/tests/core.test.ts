@@ -17,6 +17,7 @@ import {
     DEFAULT_INFOGRAPHIC_ICONS, WEAVEFOX_WARNING,
     parseSetupStatus, dependenciesWithoutNode, joinNames, dependencyPromptMessage,
     shouldAskAboutDependencies, nodeInstallFailure, installResultMessage, missingKey, type Dependency,
+    mcpServerScript, mcpServerEnv, MCP_SERVER_PACKAGED,
 } from '../core';
 
 /**
@@ -865,5 +866,40 @@ describe('template helpers', () => {
         assert.deepEqual(splitScaffold(doc), { frontmatter: '---\nTitle: T\n---\n\n', body: '# T\n\n## Agenda\n' });
         assert.deepEqual(splitScaffold('---\r\nTitle: T\r\n---\r\n'), { frontmatter: '---\r\nTitle: T\r\n---\r\n', body: '' });
         assert.deepEqual(splitScaffold('no frontmatter'), { frontmatter: 'no frontmatter', body: '' });
+    });
+});
+
+describe('mcpServerScript', () => {
+    const ext = path.join('/x', 'ext');
+    const packaged = path.join(ext, ...MCP_SERVER_PACKAGED);
+    const dev = path.join('/x', 'mcp-server', 'out', 'index.js');
+
+    it('prefers the bundle inside the packaged extension', () => {
+        assert.equal(mcpServerScript(ext, () => true), packaged);
+    });
+    it('falls back to the sibling mcp-server build when run from the repo', () => {
+        assert.equal(mcpServerScript(ext, p => p === dev), dev);
+    });
+    it('is null when neither exists, so no server is offered', () => {
+        assert.equal(mcpServerScript(ext, () => false), null);
+    });
+});
+
+describe('mcpServerEnv', () => {
+    it('passes the env setting through and names a .js CLI', () => {
+        assert.deepEqual(mcpServerEnv({ env: { A: '1' }, cliScript: '/c/dist/index.js' }),
+            { A: '1', PLATEN_CLI: '/c/dist/index.js' });
+    });
+    it('leaves a CLI binary on PATH to the server\'s own fallback', () => {
+        assert.deepEqual(mcpServerEnv({ cliScript: 'platen-markdown-export' }), {});
+    });
+    it('turns themePaths into EXPORT_THEME_PATH, keeping an existing value after them', () => {
+        assert.equal(mcpServerEnv({ themePaths: [' /t1 ', '', '/t2'], inheritedThemePath: '/old', delimiter: ':' })
+            .EXPORT_THEME_PATH, '/t1:/t2:/old');
+        assert.equal(mcpServerEnv({ themePaths: ['/t1'], env: { EXPORT_THEME_PATH: '/set' }, delimiter: ':' })
+            .EXPORT_THEME_PATH, '/t1:/set');
+    });
+    it('sets no EXPORT_THEME_PATH without theme folders', () => {
+        assert.equal('EXPORT_THEME_PATH' in mcpServerEnv({ themePaths: [' '], inheritedThemePath: '/old' }), false);
     });
 });

@@ -206,6 +206,15 @@ jobs:
       # `dist/index.js` may be run. `extension.ts` imports `vscode` at its top
       # and so cannot be loaded outside the editor host, which is why that logic
       # lives in its own module.
+      # The MCP server drives the CLI built above. Its tests run that CLI in
+      # html mode, and its build (out/) is what the extension-host test below
+      # starts when it checks VS Code discovers the server.
+      - name: Build and test the MCP server
+        working-directory: mcp-server
+        run: |
+          npm ci
+          npm test
+
       - name: Compile, lint and test the VS Code extension
         working-directory: vscode-extension
         run: |

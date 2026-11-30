@@ -14,6 +14,11 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   lists themes, styles and templates, and scaffolds new documents from an AI
   client, by driving this CLI. Versioned on its own; see
   `mcp-server/CHANGELOG.md`.
+- **The VS Code extension offers the MCP server to VS Code** (1.101 and
+  later). Copilot agent mode and other MCP clients in VS Code get the Platen
+  tools with nothing to configure. The server ships inside the .vsix as one
+  ~1.3 MB file and runs on the extension's own CLI, Node, `env` and theme
+  folders. New setting `platenMarkdownExport.mcp.enabled` (default on).
 
 ## [1.5.8] - 2026-11-30
 

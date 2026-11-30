@@ -670,6 +670,23 @@ describe('built-in Markdown preview theming', () => {
     });
 });
 
+describe('MCP server', () => {
+    // What a user gets: VS Code finds the server through the extension's
+    // provider, starts it, and its tools reach the language-model tool list —
+    // the same list Copilot agent mode and other MCP clients in VS Code read.
+    it('is offered to VS Code, starts, and lists its tools', async () => {
+        await thisExtension().activate();
+        const [major, minor] = vscode.version.split('.').map(Number);
+        if (major === 1 && minor < 101) return; // the provider API arrived in 1.101
+        await vscode.commands.executeCommand('workbench.mcp.startServer', '*',
+            { waitForLiveTools: true, autoTrustChanges: true });
+        const names = vscode.lm.tools.map(t => t.name);
+        for (const tool of ['export_document', 'validate_document', 'inspect_document', 'create_document']) {
+            assert.ok(names.some(n => n.endsWith(tool)), `no "${tool}" in vscode.lm.tools: [${names.join(', ')}]`);
+        }
+    });
+});
+
 describe('runtime dependencies', () => {
     /** Records every notification, answering a question with `answer`. */
     const recordMessages = (answer?: string): { info: string[]; errors: string[] } => {

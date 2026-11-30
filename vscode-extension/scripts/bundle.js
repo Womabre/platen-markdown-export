@@ -10,6 +10,8 @@
  *   bundled/themes/          theme assets, sample*.{md,html,pdf} stripped
  *   bundled/templates/       built-in document templates
  *   bundled/node_modules/    production deps, multi-platform sharp binaries
+ *   bundled/mcp-server/out/  the MCP server, one esbuild file (from ../mcp-server);
+ *                            out/ sits where its own fallback finds ../../dist
  *
  * WeasyPrint (Python + native libs) and the Playwright Chromium download are
  * NOT bundled — neither ships as an npm package, so they stay a one-time,
@@ -573,6 +575,7 @@ function main() {
     copyThemes();
     copyAssets();
     copyTemplates();
+    copyMcpServer();
 
     const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'pme-bundle-'));
     try {
@@ -600,10 +603,57 @@ function main() {
     // Before narrowing, so the CLI it exercises still has the build host's own
     // sharp binary to load — see narrowSharpToTargets.
     smokeTest();
+    smokeTestMcpServer();
     if (narrow) narrowSharpToTargets(BUNDLE_DIR, targets);
 
     const sizeMb = (dirSizeBytes(BUNDLE_DIR) / (1024 * 1024)).toFixed(1);
     log(`done — bundled/ is ${sizeMb} MB`);
+}
+
+/**
+ * Builds the MCP server as one self-contained file and stages it.
+ *
+ * Bundled rather than copied with its node_modules: the SDK's production tree
+ * is ~26 MB, almost all of it HTTP transports a stdio server never loads; the
+ * esbuild output is ~1.3 MB and needs nothing beside it.
+ */
+function copyMcpServer() {
+    const mcpDir = path.join(ROOT_DIR, 'mcp-server');
+    if (!fs.existsSync(path.join(mcpDir, 'node_modules', 'esbuild'))) {
+        fail('mcp-server/ has no dependencies installed — run `npm ci` in mcp-server/ first.');
+    }
+    log('bundling the MCP server...');
+    execFileSync('npm', ['run', 'bundle'], { cwd: mcpDir, stdio: 'inherit', shell: process.platform === 'win32' });
+    const dest = path.join(BUNDLE_DIR, 'mcp-server', 'out');
+    fs.mkdirSync(dest, { recursive: true });
+    fs.copyFileSync(path.join(mcpDir, 'bundle', 'index.js'), path.join(dest, 'index.js'));
+}
+
+/**
+ * Starts the bundled MCP server the way VS Code will (Node, stdio, no
+ * node_modules of its own) and checks it answers `tools/list`. It must find the
+ * bundled CLI without PLATEN_CLI, so that variable is removed for the check.
+ */
+function smokeTestMcpServer() {
+    const server = path.join(BUNDLE_DIR, 'mcp-server', 'out', 'index.js');
+    const lines = [
+        { jsonrpc: '2.0', id: 1, method: 'initialize',
+          params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'bundle-smoke', version: '0' } } },
+        { jsonrpc: '2.0', method: 'notifications/initialized' },
+        { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+    ].map(m => JSON.stringify(m)).join('\n') + '\n';
+    const env = { ...process.env };
+    delete env.PLATEN_CLI;
+    const { spawnSync } = require('child_process');
+    // stdin closes after the three lines, which ends the server.
+    const r = spawnSync(process.execPath, [server], { input: lines, env, timeout: 30_000, encoding: 'utf8' });
+    const list = (r.stdout || '').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } })
+        .find(m => m && m.id === 2);
+    const tools = list?.result?.tools?.map(t => t.name) ?? [];
+    if (!tools.includes('export_document')) {
+        fail(`the bundled MCP server did not list its tools.\n  stdout: ${r.stdout}\n  stderr: ${r.stderr}`);
+    }
+    log(`smoke test passed — bundled MCP server lists ${tools.length} tools`);
 }
 
 function dirSizeBytes(dir) {

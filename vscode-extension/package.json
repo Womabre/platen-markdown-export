@@ -327,9 +327,20 @@
           "type": "boolean",
           "default": true,
           "markdownDescription": "Automatically export whenever a Markdown file that declares a `Mode:` frontmatter key is saved — no VS Code task/keybinding setup needed. Files without a `Mode:` key (READMEs, notes) are skipped entirely, unless `platenMarkdownExport.mode` forces one. Uses the same settings as the manual Export command, with one difference: a save-triggered export passes `--no-revision-bump`, so it stamps the revision date but never cuts a release. Releasing a `Status: Released` document stays an explicit Export. Rapid saves are debounced into a single run."
+        },
+        "platenMarkdownExport.mcp.enabled": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Offer the Platen MCP server to VS Code's MCP clients (such as Copilot agent mode), so they can export, validate and inspect documents, list themes and templates, and create new documents. Needs VS Code 1.101 or later. The server only writes a document's source when asked to (`updateSource`)."
         }
       }
-    }
+    },
+    "mcpServerDefinitionProviders": [
+      {
+        "id": "platenMarkdownExport.mcp",
+        "label": "Platen Markdown Export"
+      }
+    ]
   },
   "scripts": {
     "vscode:prepublish": "npm run compile",

@@ -1,6 +1,6 @@
 {
   "name": "platen-markdown-export-mcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "MCP server for platen-markdown-export: export, validate and inspect Markdown documents, list themes, styles and templates, and scaffold new documents from an AI client.",
   "license": "MIT",
   "private": true,
@@ -12,7 +12,8 @@
   "scripts": {
     "build": "tsc --project tsconfig.json",
     "test": "npm run build && node --test out/tests/",
-    "start": "node out/index.js"
+    "start": "node out/index.js",
+    "bundle": "esbuild src/index.ts --bundle --platform=node --target=node20 --format=cjs --legal-comments=none --outfile=bundle/index.js"
   },
   "engines": {
     "node": ">=20.9.0"
@@ -28,6 +29,7 @@
   },
   "devDependencies": {
     "@types/node": "26.6.11",
+    "esbuild": "0.28.2",
     "typescript": "6.0.3"
   }
 }

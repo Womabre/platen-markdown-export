@@ -8,6 +8,14 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-30
+
+### Added
+
+- `npm run bundle` builds the server as one self-contained file
+  (`bundle/index.js`, esbuild) for the VS Code extension to ship. It needs no
+  `node_modules` beside it.
+
 ## [0.1.0] - 2026-11-30
 
 ### Added

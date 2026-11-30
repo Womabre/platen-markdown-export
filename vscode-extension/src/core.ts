@@ -777,3 +777,51 @@ export function installResultMessage(installed: readonly string[], failed: reado
 export function missingKey(missing: readonly Dependency[]): string {
     return missing.map(d => d.id).sort().join(',');
 }
+
+// ── MCP server ────────────────────────────────────────────────────────────────
+
+/** The MCP server's entry, relative to the extension root, in the packaged layout. */
+export const MCP_SERVER_PACKAGED = ['bundled', 'mcp-server', 'out', 'index.js'];
+
+/**
+ * Where the MCP server to run lives, or null when there is none.
+ *
+ * The packaged .vsix carries the single-file bundle beside the bundled CLI
+ * (`bundle.js`). Run straight from the repo (F5) without bundling, the sibling
+ * `mcp-server/` package's own build is used instead.
+ */
+export function mcpServerScript(extensionPath: string, exists: (p: string) => boolean): string | null {
+    const candidates = [
+        path.join(extensionPath, ...MCP_SERVER_PACKAGED),
+        path.join(extensionPath, '..', 'mcp-server', 'out', 'index.js'),
+    ];
+    return candidates.find(exists) ?? null;
+}
+
+/**
+ * The environment the MCP server is launched with: the user's `env` setting,
+ * the CLI to drive, and the theme folders.
+ *
+ * The server takes no flags, so `themePaths` travel as `EXPORT_THEME_PATH`,
+ * which the CLI reads the same way as `--theme-path`. A value already set (in
+ * the `env` setting or the editor's own environment) is kept, after the
+ * setting's folders. `cliScript` is only a `.js` entry: the server runs it with
+ * Node itself, so a binary on PATH is left to the server's own fallback.
+ */
+export function mcpServerEnv(opts: {
+    env?: Record<string, string>;
+    themePaths?: readonly string[];
+    cliScript?: string | null;
+    inheritedThemePath?: string;
+    delimiter?: string;
+}): Record<string, string> {
+    const out: Record<string, string> = { ...(opts.env ?? {}) };
+    if (opts.cliScript && opts.cliScript.toLowerCase().endsWith('.js')) out.PLATEN_CLI = opts.cliScript;
+
+    const folders = (opts.themePaths ?? []).map(p => (p || '').trim()).filter(Boolean);
+    const existing = out.EXPORT_THEME_PATH ?? opts.inheritedThemePath;
+    if (folders.length) {
+        out.EXPORT_THEME_PATH = [...folders, ...(existing ? [existing] : [])].join(opts.delimiter ?? path.delimiter);
+    }
+    return out;
+}

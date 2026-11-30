@@ -7,6 +7,9 @@ way the VS Code extension does, so it renders exactly what the CLI renders.
 
 ## Setup
 
+In VS Code nothing is needed: the Platen extension (1.101 and later) offers this
+server to VS Code's MCP clients itself. For other clients:
+
 ```sh
 npm run build                       # in the repository root: builds the CLI (dist/)
 cd mcp-server && npm install && npm run build

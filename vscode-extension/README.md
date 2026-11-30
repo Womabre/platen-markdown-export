@@ -112,6 +112,7 @@ someone else's repository and saving a Markdown file with a `Mode:` key ran
 | `platenMarkdownExport.exportOnSave` | `true` | — | workspace |
 | `platenMarkdownExport.preview.enabled` | `true` | — | workspace |
 | `platenMarkdownExport.frontmatterCompletion` | `true` | — | workspace |
+| `platenMarkdownExport.mcp.enabled` | `true` | — | workspace |
 
 
 **"User only"** is VS Code's `machine` scope: the setting can be changed in your
@@ -134,6 +135,21 @@ The extension also declares that it does not run in
 [restricted-mode](https://code.visualstudio.com/docs/editor/workspace-trust)
 workspaces: exporting spawns a process against files the repository controls, so
 it stays off until you trust the folder.
+
+## MCP server for AI agents
+
+On VS Code 1.101 and later the extension also offers the Platen
+[MCP server](../mcp-server/README.md) to VS Code's MCP clients, such as Copilot
+agent mode, with nothing to configure. It appears under **MCP Servers** in the
+Extensions view as *Platen Markdown Export*. Its tools export, validate and
+inspect documents, list themes, styles and templates, check the setup and
+create new documents.
+
+It runs on the same CLI, Node, `env` setting and theme folders as the export
+commands, and relative paths resolve against the first workspace folder. An
+export through it never writes to the source document unless the agent asks
+for `updateSource`. Turn it off with `platenMarkdownExport.mcp.enabled`.
+Older editors get no server and lose nothing else.
 
 ## Exporting vs releasing
 
@@ -180,6 +196,10 @@ needs into `vscode-extension/bundled/` (gitignored, regenerated every run):
 
 - `bundled/dist/` + `bundled/package.json` — the compiled CLI (from the repo
   root's `dist/`; run `npm run build` there first if it's missing or stale).
+- `bundled/mcp-server/out/index.js` — the MCP server as one esbuild file
+  (~1.3 MB; its SDK's own dependency tree is ~26 MB). Needs `npm ci` in
+  `../mcp-server` first. The bundle smoke-tests it by listing its tools over
+  stdio.
 - `bundled/themes/` — theme assets, with the generated `sample*.{md,html,pdf}`
   fixtures stripped (dev-only, and the sample `.html` files alone run ~20MB each
   with fonts/images inlined).
