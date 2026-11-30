@@ -1,0 +1,33 @@
+{
+  "name": "platen-markdown-export-mcp",
+  "version": "0.1.0",
+  "description": "MCP server for platen-markdown-export: export, validate and inspect Markdown documents, list themes, styles and templates, and scaffold new documents from an AI client.",
+  "license": "MIT",
+  "private": true,
+  "type": "commonjs",
+  "main": "out/index.js",
+  "bin": {
+    "platen-markdown-export-mcp": "out/index.js"
+  },
+  "scripts": {
+    "build": "tsc --project tsconfig.json",
+    "test": "npm run build && node --test out/tests/",
+    "start": "node out/index.js"
+  },
+  "engines": {
+    "node": ">=20.9.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Womabre/platen-markdown-export.git",
+    "directory": "mcp-server"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "typescript": "6.0.3"
+  }
+}

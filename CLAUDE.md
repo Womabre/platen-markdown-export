@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-A TypeScript CLI (`platen-markdown-export`, entry `dist/index.js` built from `src/index.ts`) that converts Markdown or HTML to a print-quality PDF via WeasyPrint, and optionally a self-contained HTML file. Branding lives in themes under `themes/`. `vscode-extension/` is the VS Code extension that drives the same CLI. Domain terms: `GLOSSARY.md`.
+A TypeScript CLI (`platen-markdown-export`, entry `dist/index.js` built from `src/index.ts`) that converts Markdown or HTML to a print-quality PDF via WeasyPrint, and optionally a self-contained HTML file. Branding lives in themes under `themes/`. `vscode-extension/` is the VS Code extension that drives the same CLI; `mcp-server/` is an MCP server that drives it too (own version and changelog, `cd mcp-server && npm test`). Domain terms: `GLOSSARY.md`.
 
 ## Commands
 

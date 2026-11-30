@@ -1,0 +1,72 @@
+# platen-markdown-export MCP server
+
+An [MCP](https://modelcontextprotocol.io) server that lets an AI client (Claude
+Code, Claude Desktop, any MCP host) export, check and create documents with
+**platen-markdown-export**. It drives the CLI built in this checkout, the same
+way the VS Code extension does, so it renders exactly what the CLI renders.
+
+## Setup
+
+```sh
+npm run build                       # in the repository root: builds the CLI (dist/)
+cd mcp-server && npm install && npm run build
+```
+
+Claude Code:
+
+```sh
+claude mcp add platen -- node /path/to/platen-markdown-export/mcp-server/out/index.js
+```
+
+Claude Desktop (`claude_desktop_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "platen": {
+      "command": "node",
+      "args": ["/path/to/platen-markdown-export/mcp-server/out/index.js"]
+    }
+  }
+}
+```
+
+PDF export needs WeasyPrint, and Mermaid needs Chromium: call `check_setup`,
+or run the CLI's `--setup` once.
+
+## Tools
+
+| Tool | What it does | Writes |
+|---|---|---|
+| `export_document` | Exports to PDF and/or HTML. Returns the files written and the warnings. | The outputs. The source only with `updateSource`. |
+| `validate_document` | Dry run: theme, style, colours, assets, includes, output paths. | Nothing |
+| `inspect_document` | The document's resolved frontmatter as JSON. | Nothing |
+| `list_themes` / `list_styles` / `list_templates` | What `Theme`, `Style` and `create_document`'s `template` accept. | Nothing |
+| `check_setup` | Whether WeasyPrint, Chromium and draw.io are installed. | Nothing |
+| `create_document` | A new `.md` with a full frontmatter block, optionally from a template and `answers`. | The new file. Never overwrites unless `overwrite` is set. |
+
+Resource: `platen://frontmatter-schema`, the JSON Schema of every frontmatter key.
+
+Relative paths resolve against the server's working directory; absolute paths
+are safest. Cutting a release (`release: true`) writes to the source
+document, so it needs `updateSource: true` and a document whose `Status` is
+`Released`.
+
+## Configuration
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PLATEN_CLI` | `../dist/index.js` | Path to the CLI's `dist/index.js`, when the server runs from somewhere else. |
+| `PLATEN_MCP_EXPORT_TIMEOUT_MS` | `600000` | Ceiling for one export. |
+| `PLATEN_MCP_TIMEOUT_MS` | `120000` | Ceiling for listings, inspect and dry runs. |
+
+Every `EXPORT_*` variable the CLI reads (`EXPORT_THEME_PATH`,
+`EXPORT_TEMPLATE_PATH`, `EXPORT_INFOGRAPHIC_ICONS`, …) passes through to it.
+
+## Development
+
+```sh
+npm test    # builds, then runs the tests against the real CLI in html mode
+```
+
+The tests need the root CLI built and never run WeasyPrint, Chromium or the network.

@@ -8,6 +8,13 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **MCP server** (`mcp-server/`). Exports, validates and inspects documents,
+  lists themes, styles and templates, and scaffolds new documents from an AI
+  client, by driving this CLI. Versioned on its own; see
+  `mcp-server/CHANGELOG.md`.
+
 ## [1.5.8] - 2026-11-30
 
 ### Fixed
