@@ -33,8 +33,13 @@ const BUNDLE_DIR = path.join(EXT_DIR, 'bundled');
 // (sharp/lib/sharp.js picks the matching folder for the ACTUAL runtime via
 // `runtimePlatformArch()` — the others just sit there unused, see its source).
 //
-// Carrying all five costs ~92 MB, and every user downloads four platforms they
-// can never run. `--target <os>-<cpu>` stages and keeps just one, which is what
+// Carrying all six costs ~92 MB, and every user downloads four platforms they
+// can never run.
+//
+// win32-arm64 must stay listed: with no arm64 .vsix, VS Code on Windows on ARM
+// installs the win32-x64 one, and a native arm64 Node then finds no sharp
+// binary it can load ("Could not load the sharp module using the win32-arm64
+// runtime"). `--target <os>-<cpu>` stages and keeps just one, which is what
 // the release workflow builds: VS Code has first-class support for
 // platform-specific extensions (`vsce package --target`), and the names below
 // are exactly vsce's own target strings.
@@ -44,6 +49,7 @@ const ALL_SHARP_TARGETS = [
     { os: 'linux',  cpu: 'x64' },
     { os: 'linux',  cpu: 'arm64' },
     { os: 'win32',  cpu: 'x64' },
+    { os: 'win32',  cpu: 'arm64' },
 ];
 // Windows' sharp build statically links libvips (no @img/sharp-libvips-win32-*
 // package exists); darwin/linux need the matching shared-lib package too.

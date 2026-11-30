@@ -290,6 +290,11 @@ describe('sharpPackagesFor', () => {
         assert.deepEqual([...sharpPackagesFor([{ os: 'win32', cpu: 'x64' }])], ['sharp-win32-x64']);
     });
 
+    it('ships a Windows on ARM target, so arm64 Node finds its own sharp binary', () => {
+        assert.ok(ALL_SHARP_TARGETS.some(t => t.os === 'win32' && t.cpu === 'arm64'));
+        assert.deepEqual([...sharpPackagesFor([{ os: 'win32', cpu: 'arm64' }])], ['sharp-win32-arm64']);
+    });
+
     it('covers every advertised target with a matching binary', () => {
         const all = sharpPackagesFor(ALL_SHARP_TARGETS);
         for (const t of ALL_SHARP_TARGETS) assert.ok(all.has(`sharp-${t.os}-${t.cpu}`));

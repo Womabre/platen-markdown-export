@@ -533,7 +533,7 @@ npm run check:versions         # asserts nothing drifted
 git tag v1.1.0 && git push origin v1.1.0
 ```
 
-The tag triggers `.github/workflows/release.yml`, which re-runs every gate, builds the tarball and one `.vsix` per platform (`darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`, `win32-x64` — VS Code picks the matching one), and attaches them to a GitHub Release. Changes are recorded in [CHANGELOG.md](CHANGELOG.md).
+The tag triggers `.github/workflows/release.yml`, which re-runs every gate, builds the tarball and one `.vsix` per platform (`darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`, `win32-x64`, `win32-arm64` — VS Code picks the matching one), and attaches them to a GitHub Release. Changes are recorded in [CHANGELOG.md](CHANGELOG.md).
 
 Pipeline overview: markdown → HTML ([markdown.ts](src/markdown.ts)) → Mermaid/Graphviz/infographic/draw.io rendering + image inlining ([mermaid.ts](src/mermaid.ts), [graphviz.ts](src/graphviz.ts), [infographic.ts](src/infographic.ts), [drawio.ts](src/drawio.ts), [images.ts](src/images.ts)) → cover page, fonts, CSS and TOC ([cover.ts](src/cover.ts), [css.ts](src/css.ts), [html.ts](src/html.ts)) → served to WeasyPrint over a localhost server ([weasyprint.ts](src/weasyprint.ts)). Orchestrated by [index.ts](src/index.ts).
 

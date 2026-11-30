@@ -210,7 +210,7 @@ platform, so four fifths of an 80MB download is unusable on any given machine.
 Pass a target to build just one:
 
 ```sh
-npm run bundle -- --target win32-x64     # darwin-arm64 | darwin-x64 | linux-x64 | linux-arm64 | win32-x64
+npm run bundle -- --target win32-x64     # darwin-arm64 | darwin-x64 | linux-x64 | linux-arm64 | win32-x64 | win32-arm64
 npx vsce package --no-dependencies --target win32-x64 --out platen-markdown-export-win32-x64.vsix
 ```
 

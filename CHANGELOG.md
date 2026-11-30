@@ -8,6 +8,17 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.5.7] - 2026-11-30
+
+### Fixed
+
+- **The VS Code extension now works on Windows on ARM.** Releases built no
+  `win32-arm64` .vsix, so VS Code installed the `win32-x64` one, whose bundled
+  sharp carries only the x64 binary. With a native arm64 Node every export and
+  `--setup` failed with "Could not load the sharp module using the win32-arm64
+  runtime". The release now builds a `win32-arm64` package with its own sharp
+  binary.
+
 ## [1.5.6] - 2026-11-26
 
 ### Fixed
