@@ -331,7 +331,8 @@
         "platenMarkdownExport.mcp.enabled": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Offer the Platen MCP server to VS Code's MCP clients (such as Copilot agent mode), so they can export, validate and inspect documents, list themes and templates, and create new documents. Needs VS Code 1.101 or later. The server only writes a document's source when asked to (`updateSource`)."
+          "scope": "machine",
+          "markdownDescription": "Offer the Platen MCP server to VS Code's MCP clients (such as Copilot agent mode), so they can export, validate and inspect documents, list themes and templates, and create new documents. Needs VS Code 1.101 or later. The server only writes a document's source when asked to (`updateSource`).\n\nUser-settable only (`machine` scope): it decides whether a program is offered to AI agents, so a repository cannot switch it back on."
         }
       }
     },

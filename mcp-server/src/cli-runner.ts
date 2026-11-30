@@ -8,18 +8,40 @@ export interface RunResult {
     stdout: string;
     stderr: string;
     timedOut: boolean;
+    /** The run was stopped because the caller cancelled it. */
+    aborted: boolean;
+    /** A stream passed MAX_STREAM_BYTES and was cut: its text must not be trusted as complete. */
+    truncated: boolean;
 }
 
 export interface RunOptions {
     cwd: string;
     timeoutMs: number;
+    /** Stops the run (and everything it started) when the MCP client cancels the call. */
+    signal?: AbortSignal;
 }
 
 /** Runs the CLI with an argument array. Injected into the server so tests can fake it. */
 export type CliRunner = (args: string[], opts: RunOptions) => Promise<RunResult>;
 
 /** Ceiling on what is kept of each stream, so a runaway log cannot eat the server's memory. */
-const MAX_STREAM_BYTES = 2 * 1024 * 1024;
+const MAX_STREAM_BYTES = 8 * 1024 * 1024;
+
+/** Every CLI process still running, so a server that is told to stop can take them with it. */
+const live = new Set<number>();
+
+/**
+ * Ends every CLI run still in flight, with everything each one started.
+ *
+ * The children run in their own process group (so a timeout can end the whole
+ * tree), which also means a signal to the server never reaches them on its own:
+ * without this, stopping the server mid-export left the CLI and WeasyPrint
+ * running and still writing.
+ */
+export function killAllChildren(): void {
+    for (const pid of live) killTree(pid);
+    live.clear();
+}
 
 /**
  * Finds the CLI entry point.
@@ -43,7 +65,7 @@ export function resolveCli(env: NodeJS.ProcessEnv = process.env, here: string = 
         'Run "npm run build" in the repository root, or set PLATEN_CLI to the CLI\'s dist/index.js.');
 }
 
-/** Ends the CLI and everything it started: it runs WeasyPrint and Chromium as children. */
+/** Ends a CLI run and everything it started: it runs WeasyPrint and Chromium as children. */
 function killTree(pid: number | undefined): void {
     if (pid === undefined) return;
     try {
@@ -59,6 +81,10 @@ function killTree(pid: number | undefined): void {
  */
 export function createCliRunner(cliPath: string): CliRunner {
     return (args, opts) => new Promise((resolve, reject) => {
+        if (opts.signal?.aborted) {
+            resolve({ code: 1, stdout: '', stderr: '', timedOut: false, aborted: true, truncated: false });
+            return;
+        }
         const child = spawn(process.execPath, [cliPath, ...args], {
             cwd: opts.cwd,
             env: { ...process.env, NO_COLOR: '1', FORCE_COLOR: '0' },
@@ -67,20 +93,43 @@ export function createCliRunner(cliPath: string): CliRunner {
             detached: process.platform !== 'win32',
             windowsHide: true,
         });
+        if (child.pid !== undefined) live.add(child.pid);
 
-        let stdout = '';
-        let stderr = '';
+        // Raw bytes, decoded once at the end: decoding chunk by chunk splits a
+        // multi-byte character that straddles two chunks.
+        const out: Buffer[] = [];
+        const err: Buffer[] = [];
+        const size = { out: 0, err: 0 };
+        let truncated = false;
+        const collect = (into: Buffer[], key: 'out' | 'err') => (c: Buffer) => {
+            if (size[key] + c.length > MAX_STREAM_BYTES) { truncated = true; return; }
+            size[key] += c.length;
+            into.push(c);
+        };
+        child.stdout.on('data', collect(out, 'out'));
+        child.stderr.on('data', collect(err, 'err'));
+
         let timedOut = false;
-        const append = (cur: string, chunk: Buffer) =>
-            cur.length >= MAX_STREAM_BYTES ? cur : cur + chunk.toString('utf8');
-        child.stdout.on('data', (c: Buffer) => { stdout = append(stdout, c); });
-        child.stderr.on('data', (c: Buffer) => { stderr = append(stderr, c); });
-
-        const timer = setTimeout(() => { timedOut = true; killTree(child.pid); }, opts.timeoutMs);
-        child.on('error', err => { clearTimeout(timer); reject(err); });
-        child.on('close', (code, signal) => {
+        let aborted = false;
+        const stop = () => killTree(child.pid);
+        const timer = setTimeout(() => { timedOut = true; stop(); }, opts.timeoutMs);
+        const onAbort = () => { aborted = true; stop(); };
+        opts.signal?.addEventListener('abort', onAbort, { once: true });
+        const settle = () => {
             clearTimeout(timer);
-            resolve({ code: code ?? (signal ? 1 : 0), stdout, stderr, timedOut });
+            opts.signal?.removeEventListener('abort', onAbort);
+            if (child.pid !== undefined) live.delete(child.pid);
+        };
+
+        child.on('error', e => { settle(); reject(e); });
+        child.on('close', (code, signal) => {
+            settle();
+            resolve({
+                code: code ?? (signal ? 1 : 0),
+                stdout: Buffer.concat(out).toString('utf8'),
+                stderr: Buffer.concat(err).toString('utf8'),
+                timedOut, aborted, truncated,
+            });
         });
     });
 }

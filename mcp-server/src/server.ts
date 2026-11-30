@@ -1,4 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/protocol.js';
+import type { ServerRequest, ServerNotification } from '@modelcontextprotocol/sdk/types.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -28,13 +30,15 @@ const MODES = ['pdf', 'html', 'debug'] as const;
 const docPath = z.string().min(1)
     .describe('The .md (or .html) document. Absolute, or relative to the server\'s working directory.');
 const mode = z.array(z.enum(MODES)).min(1).optional()
-    .describe('Overrides the document\'s Mode frontmatter. Omit to use what the document says.');
+    .describe('Overrides the document\'s Mode frontmatter. Omit to use what the document says. ' +
+              'debug also keeps the intermediate HTML beside the document.');
 const theme = z.string().min(1).optional()
-    .describe('Theme (brand package) name or folder. Overrides the Theme frontmatter. See list_themes.');
+    .describe('Theme (brand package) name or folder. Overrides the Theme frontmatter. See list_themes. A folder is relative to the server\'s working directory.');
 const themePath = z.array(z.string().min(1)).optional()
     .describe('Extra folders to search for themes, each holding theme folders.');
 const output = z.string().min(1).optional()
-    .describe('Output PDF path. Default: beside the document, named <name>_Rev<revision>.pdf.');
+    .describe('Output file for a single-mode export: .pdf for pdf or debug, .html for html. Needs mode with one value. ' +
+              'Default: beside the document, named <name>_Rev<revision>.pdf / .html.');
 const pdfVariant = z.string().min(1).optional()
     .describe('Conformance level such as pdf/a-3b or pdf/ua-1. Omit for an ordinary PDF.');
 const directory = z.string().min(1).optional()
@@ -50,9 +54,16 @@ function failure(message: string): CallToolResult {
     return { content: [{ type: 'text', text: message }], isError: true };
 }
 
-/** A non-zero exit as a tool error, with the code's documented meaning. */
+/** True when a run must not be read as a success: non-zero, stopped, or its output cut. */
+function failed(r: RunResult): boolean {
+    return r.code !== 0 || r.timedOut || r.aborted || r.truncated;
+}
+
+/** A failed run as a tool error, with the exit code's documented meaning. */
 function cliFailure(what: string, r: RunResult): CallToolResult {
     if (r.timedOut) return failure(`${what} timed out and was stopped.`);
+    if (r.aborted) return failure(`${what} was cancelled and stopped.`);
+    if (r.truncated) return failure(`${what} produced more output than the server keeps, so its result was not used.`);
     const meaning = EXIT_MEANINGS[r.code] ?? 'unknown exit code';
     const detail = parseError(r.stderr) || parseError(r.stdout);
     return failure(`${what} failed (exit ${r.code}: ${meaning}).${detail ? `\n\n${detail}` : ''}`);
@@ -65,6 +76,16 @@ export function createServer(opts: ServerOptions): McpServer {
     const baseDir = opts.baseDir ?? process.cwd();
 
     const abs = (p: string) => path.resolve(baseDir, p);
+    /** A theme or template value: a name passes through, a path resolves like every other path. */
+    const nameOrPath = (v: string) => (/[\\/]/.test(v) || v.startsWith('.') ? abs(v) : v);
+
+    /** The same file on disk (through symlinks and case-insensitive names), not just the same string. */
+    function sameFile(a: string, b: string): boolean {
+        try {
+            const x = fs.statSync(a), y = fs.statSync(b);
+            return x.dev === y.dev && x.ino === y.ino;
+        } catch { return false; }
+    }
 
     /** Resolves a document path and refuses one that is not an existing .md or .html file. */
     function existingDocument(p: string): string {
@@ -76,7 +97,7 @@ export function createServer(opts: ServerOptions): McpServer {
 
     function themeArgs(a: { theme?: string; themePath?: string[] }): string[] {
         const out: string[] = [];
-        if (a.theme) out.push('--theme', a.theme);
+        if (a.theme) out.push('--theme', nameOrPath(a.theme));
         for (const p of a.themePath ?? []) out.push('--theme-path', abs(p));
         return out;
     }
@@ -89,17 +110,24 @@ export function createServer(opts: ServerOptions): McpServer {
         return out;
     }
 
-    /** Wraps a handler so a thrown error becomes a tool error instead of a protocol error. */
-    function guarded<A>(fn: (args: A) => Promise<CallToolResult>): (args: A) => Promise<CallToolResult> {
-        return async args => {
-            try { return await fn(args); }
+    type Extra = RequestHandlerExtra<ServerRequest, ServerNotification>;
+
+    /**
+     * Wraps a handler so a thrown error becomes a tool error instead of a
+     * protocol error, and hands it the call's cancellation signal.
+     */
+    function guarded<A>(fn: (args: A, signal: AbortSignal) => Promise<CallToolResult>): (args: A, extra: Extra) => Promise<CallToolResult> {
+        return async (args, extra) => {
+            try { return await fn(args, extra.signal); }
             catch (err) { return failure(err instanceof Error ? err.message : String(err)); }
         };
     }
 
-    async function listing(args: string[], cwd: string | undefined, what: string): Promise<CallToolResult> {
-        const r = await run([...args, '--json'], { cwd: cwd ? abs(cwd) : baseDir, timeoutMs: quickTimeoutMs });
-        if (r.code !== 0 || r.timedOut) return cliFailure(what, r);
+    async function listing(args: string[], cwd: string | undefined, what: string, signal: AbortSignal): Promise<CallToolResult> {
+        const dir = cwd ? abs(cwd) : baseDir;
+        if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return failure(`Folder does not exist: ${dir}`);
+        const r = await run([...args, '--json'], { cwd: dir, timeoutMs: quickTimeoutMs, signal });
+        if (failed(r)) return cliFailure(what, r);
         return text(parseJson(r.stdout));
     }
 
@@ -112,7 +140,9 @@ export function createServer(opts: ServerOptions): McpServer {
             'Export a Markdown (or HTML) document to PDF and/or self-contained HTML through platen-markdown-export ' +
             '(WeasyPrint, themes, cover page, revision table, rebuilt TOC). Returns the files written and any warnings. ' +
             'By default the source document is left untouched; set updateSource to let the export stamp the revision ' +
-            'date into it, and release to cut a release (only for a document whose Status is Released).',
+            'date into it, and release to cut a release (only for a document whose Status is Released). ' +
+            'Re-exporting replaces the previous output of the same revision; an explicit output path that already ' +
+            'exists is only replaced with overwrite.',
         inputSchema: {
             path: docPath,
             mode, theme, themePath, output, pdfVariant,
@@ -123,12 +153,25 @@ export function createServer(opts: ServerOptions): McpServer {
             release: z.boolean().optional()
                 .describe('Cut a release after the export: append a Revisions row and bump the revision. Needs updateSource.'),
             releaseNote: z.string().min(1).optional().describe('Remarks for the revision being released. Only with release.'),
+            overwrite: z.boolean().optional().describe('Replace an existing file at output. Default false.'),
         },
-        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
-    }, guarded(async a => {
+        annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+    }, guarded(async (a, signal) => {
         const file = existingDocument(a.path);
         if (a.release && !a.updateSource) return failure('release writes to the source document, so it needs updateSource: true.');
         if (a.releaseNote && !a.release) return failure('releaseNote only applies with release: true.');
+
+        // An explicit output is a path an agent chose, so it gets the checks
+        // the default name never needs: one mode, the matching extension, never
+        // the document itself, and no silent overwrite.
+        if (a.output) {
+            const target = abs(a.output);
+            if (a.mode?.length !== 1) return failure('output names one file, so it needs mode with exactly one value.');
+            const ext = a.mode[0] === 'html' ? '.html' : '.pdf';
+            if (path.extname(target).toLowerCase() !== ext) return failure(`A ${a.mode[0]} export writes ${ext}: ${target}`);
+            if (sameFile(target, file)) return failure(`output is the document itself: ${target}`);
+            if (fs.existsSync(target) && !a.overwrite) return failure(`${target} already exists. Pass overwrite: true to replace it.`);
+        }
 
         const args = renderArgs(a);
         if (a.dpi) args.push('--dpi', String(a.dpi));
@@ -139,22 +182,25 @@ export function createServer(opts: ServerOptions): McpServer {
 
         // The dry run names the exact paths the export will write, from the
         // CLI's own plan, so the result never has to guess them.
-        const plan = await run([...args, '--dry-run', file], { cwd, timeoutMs: quickTimeoutMs });
-        if (plan.code !== 0 || plan.timedOut) return cliFailure('Validating the document', plan);
-        const planned = parseWouldWrite(plan.stdout).map(o => o.path);
+        const plan = await run([...args, '--dry-run', file], { cwd, timeoutMs: quickTimeoutMs, signal });
+        if (failed(plan)) return cliFailure('Validating the document', plan);
+        const planned = parseWouldWrite(plan.stdout).map(o => path.resolve(cwd, o.path));
         if (planned.length === 0)
             return text({ exported: false, reason: 'The document sets no Mode, so there is nothing to export. Pass mode to choose one.' });
+        // Whatever the CLI derived, an export never lands on the source document.
+        const onSource = planned.find(p => sameFile(p, file));
+        if (onSource) return failure(`Refusing to export: the output would replace the document itself (${onSource}).`);
 
         const started = Date.now();
         if (a.strict) args.push('--strict');
-        const r = await run([...args, '--quiet', file], { cwd, timeoutMs: exportTimeoutMs });
+        const r = await run([...args, '--quiet', file], { cwd, timeoutMs: exportTimeoutMs, signal });
         const warnings = parseWarnings(r.stderr + '\n' + r.stdout);
 
         const outputs = planned.map(p => {
             const st = fs.existsSync(p) ? fs.statSync(p) : null;
             return { path: p, written: Boolean(st && st.mtimeMs >= started - 2000), bytes: st?.size ?? null };
         });
-        if (r.code !== 0 || r.timedOut) {
+        if (failed(r)) {
             const err = cliFailure('Export', r);
             const extra = outputs.some(o => o.written) ? { outputs: outputs.filter(o => o.written), warnings } : { warnings };
             err.content.push({ type: 'text', text: JSON.stringify(extra, null, 2) });
@@ -171,10 +217,10 @@ export function createServer(opts: ServerOptions): McpServer {
             'output paths, and reports what it would write. Renders nothing and writes nothing.',
         inputSchema: { path: docPath, mode, theme, themePath, output, pdfVariant },
         annotations: { readOnlyHint: true, openWorldHint: false },
-    }, guarded(async a => {
+    }, guarded(async (a, signal) => {
         const file = existingDocument(a.path);
-        const r = await run([...renderArgs(a), '--no-bump', '--dry-run', file], { cwd: path.dirname(file), timeoutMs: quickTimeoutMs });
-        if (r.code !== 0 || r.timedOut) return cliFailure('Validation', r);
+        const r = await run([...renderArgs(a), '--no-bump', '--dry-run', file], { cwd: path.dirname(file), timeoutMs: quickTimeoutMs, signal });
+        if (failed(r)) return cliFailure('Validation', r);
         return text({
             ok: true,
             wouldWrite: parseWouldWrite(r.stdout),
@@ -190,10 +236,10 @@ export function createServer(opts: ServerOptions): McpServer {
             'revision history and whether the next release still needs a note. Reads only.',
         inputSchema: { path: docPath },
         annotations: { readOnlyHint: true, openWorldHint: false },
-    }, guarded(async a => {
+    }, guarded(async (a, signal) => {
         const file = existingDocument(a.path);
-        const r = await run(['--inspect', file], { cwd: path.dirname(file), timeoutMs: quickTimeoutMs });
-        if (r.code !== 0 || r.timedOut) return cliFailure('Inspect', r);
+        const r = await run(['--inspect', file], { cwd: path.dirname(file), timeoutMs: quickTimeoutMs, signal });
+        if (failed(r)) return cliFailure('Inspect', r);
         return text(parseJson(r.stdout));
     }));
 
@@ -203,14 +249,14 @@ export function createServer(opts: ServerOptions): McpServer {
         description: 'List the themes (brand packages) available, built-in and external, with where each comes from.',
         inputSchema: { themePath, directory },
         annotations: { readOnlyHint: true, openWorldHint: false },
-    }, guarded(a => listing(['--list-themes', ...themeArgs(a)], a.directory, 'Listing themes')));
+    }, guarded((a, signal) => listing(['--list-themes', ...themeArgs(a)], a.directory, 'Listing themes', signal)));
 
     server.registerTool('list_styles', {
         title: 'List styles',
         description: 'List the cover styles of a theme (the values the Style frontmatter key accepts).',
         inputSchema: { theme, themePath, directory },
         annotations: { readOnlyHint: true, openWorldHint: false },
-    }, guarded(a => listing(['--list-styles', ...themeArgs(a)], a.directory, 'Listing styles')));
+    }, guarded((a, signal) => listing(['--list-styles', ...themeArgs(a)], a.directory, 'Listing styles', signal)));
 
     server.registerTool('list_templates', {
         title: 'List templates',
@@ -220,16 +266,16 @@ export function createServer(opts: ServerOptions): McpServer {
             templatePath: z.array(z.string().min(1)).optional().describe('Extra template folders to search first.'),
         },
         annotations: { readOnlyHint: true, openWorldHint: false },
-    }, guarded(a => listing(
+    }, guarded((a, signal) => listing(
         ['--list-templates', ...(a.templatePath ?? []).flatMap(p => ['--template-path', abs(p)])],
-        a.directory, 'Listing templates')));
+        a.directory, 'Listing templates', signal)));
 
     server.registerTool('check_setup', {
         title: 'Check setup',
         description: 'Report whether WeasyPrint, Chromium (for Mermaid) and draw.io are installed. Installs nothing.',
         inputSchema: {},
         annotations: { readOnlyHint: true, openWorldHint: false },
-    }, guarded(() => listing(['--check-setup'], undefined, 'Checking setup')));
+    }, guarded((_a, signal) => listing(['--check-setup'], undefined, 'Checking setup', signal)));
 
     // ── create_document ───────────────────────────────────────────────────────
     server.registerTool('create_document', {
@@ -239,7 +285,7 @@ export function createServer(opts: ServerOptions): McpServer {
             '(see list_templates) and filled in from answers. Refuses to overwrite an existing file unless overwrite is set.',
         inputSchema: {
             path: z.string().min(1).describe('Where to write the new .md file. Its folder must exist.'),
-            template: z.string().min(1).optional().describe('Template name from list_templates, a template folder, or a .md file.'),
+            template: z.string().min(1).optional().describe('Template name from list_templates, a template folder, or a .md file (relative to the server\'s working directory).'),
             templatePath: z.array(z.string().min(1)).optional().describe('Extra template folders to search first.'),
             answers: z.object({
                 title: z.string(), author: z.string(), date: z.string(), revision: z.union([z.string(), z.number()]),
@@ -252,7 +298,7 @@ export function createServer(opts: ServerOptions): McpServer {
             overwrite: z.boolean().optional().describe('Replace an existing file. Default false.'),
         },
         annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
-    }, guarded(async a => {
+    }, guarded(async (a, signal) => {
         const target = abs(a.path);
         if (!/\.(md|markdown)$/i.test(target)) return failure(`The new document needs a .md extension: ${target}`);
         const dir = path.dirname(target);
@@ -260,7 +306,7 @@ export function createServer(opts: ServerOptions): McpServer {
         if (fs.existsSync(target) && !a.overwrite) return failure(`${target} already exists. Pass overwrite: true to replace it.`);
 
         const args = ['--init'];
-        if (a.template) args.push('--template', a.template);
+        if (a.template) args.push('--template', nameOrPath(a.template));
         for (const p of a.templatePath ?? []) args.push('--template-path', abs(p));
 
         // The answers go through a private temp folder, never the document's.
@@ -271,8 +317,8 @@ export function createServer(opts: ServerOptions): McpServer {
                 fs.writeFileSync(answersFile, JSON.stringify(a.answers), { mode: 0o600 });
                 args.push('--answers', answersFile);
             }
-            const r = await run(args, { cwd: dir, timeoutMs: quickTimeoutMs });
-            if (r.code !== 0 || r.timedOut) return cliFailure('Creating the document', r);
+            const r = await run(args, { cwd: dir, timeoutMs: quickTimeoutMs, signal });
+            if (failed(r)) return cliFailure('Creating the document', r);
             const body = r.stdout.replace(/^\s*\n/, '');
 
             // The CLI's atomic write: fsync'd, follows a symlink, temp file cleaned up on failure.
@@ -290,7 +336,7 @@ export function createServer(opts: ServerOptions): McpServer {
         mimeType: 'application/schema+json',
     }, async uri => {
         const r = await run(['--frontmatter-schema'], { cwd: baseDir, timeoutMs: quickTimeoutMs });
-        if (r.code !== 0) throw new Error(`--frontmatter-schema failed: ${parseError(r.stderr)}`);
+        if (failed(r)) throw new Error(`--frontmatter-schema failed: ${parseError(r.stderr)}`);
         return { contents: [{ uri: uri.href, mimeType: 'application/schema+json', text: JSON.stringify(parseJson(r.stdout), null, 2) }] };
     });
 

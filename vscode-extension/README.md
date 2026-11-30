@@ -112,7 +112,7 @@ someone else's repository and saving a Markdown file with a `Mode:` key ran
 | `platenMarkdownExport.exportOnSave` | `true` | — | workspace |
 | `platenMarkdownExport.preview.enabled` | `true` | — | workspace |
 | `platenMarkdownExport.frontmatterCompletion` | `true` | — | workspace |
-| `platenMarkdownExport.mcp.enabled` | `true` | — | workspace |
+| `platenMarkdownExport.mcp.enabled` | `true` | — | user only |
 
 
 **"User only"** is VS Code's `machine` scope: the setting can be changed in your
@@ -145,10 +145,15 @@ Extensions view as *Platen Markdown Export*. Its tools export, validate and
 inspect documents, list themes, styles and templates, check the setup and
 create new documents.
 
-It runs on the same CLI, Node, `env` setting and theme folders as the export
-commands, and relative paths resolve against the first workspace folder. An
-export through it never writes to the source document unless the agent asks
-for `updateSource`. Turn it off with `platenMarkdownExport.mcp.enabled`.
+It runs on the same Node, `env` setting, theme folders and infographic-icons
+choice as the export commands, and relative paths resolve against the first
+workspace folder. It drives the same CLI when that is a `dist/index.js` (the
+bundled one, the workspace's, or `cliPath`); a `cliPath` that names an installed
+binary is not used by the server, which then runs the bundled CLI. An export
+through it never writes to the source document unless the agent asks for
+`updateSource`, and never lands on it at all. Turn it off with
+`platenMarkdownExport.mcp.enabled` (user only, so a repository cannot turn it
+back on).
 Older editors get no server and lose nothing else.
 
 ## Exporting vs releasing

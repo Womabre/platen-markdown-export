@@ -1020,5 +1020,22 @@ if (require.main === module) main().catch(err => {
     // Exit code 0 is a successful run whose whole output is text (--help,
     // --version, --list-*), so it belongs on stdout, not stderr.
     (code === 0 ? console.log : console.error)(text);
-    process.exit(code);
+    exitAfterFlush(code);
 });
+
+/**
+ * Exits once everything written to stdout and stderr has left the process.
+ *
+ * `process.exit` straight after a write drops whatever a pipe has not taken
+ * yet: on macOS pipe writes are asynchronous, and under Node 20 a reader that
+ * drains slowly (the VS Code extension, the MCP server) got the first 8 KB of
+ * `--frontmatter-schema`, `--init` or `--list-* --json` and exit 0, so a cut
+ * JSON document or half a template passed as a success. An empty write's
+ * callback runs after every earlier write on that stream has been flushed.
+ */
+function exitAfterFlush(code: number): void {
+    let pending = 2;
+    const done = (): void => { if (--pending === 0) process.exit(code); };
+    process.stdout.write('', done);
+    process.stderr.write('', done);
+}

@@ -138,10 +138,67 @@ describe('platen MCP server', () => {
         assert.ok(!fs.existsSync(path.join(dir, 'x.md')));
     });
 
+    it('never lets an explicit output land on the document, even through a symlink', async () => {
+        const before = fs.readFileSync(path.join(dir, 'doc.md'), 'utf8');
+        fs.symlinkSync(path.join(dir, 'doc.md'), path.join(dir, 'link.html'));
+        const r = await call('export_document', { path: 'doc.md', mode: ['html'], output: 'link.html', overwrite: true });
+        assert.equal(r.isError, true);
+        assert.match(r.content[0].text, /document itself/);
+        assert.equal(fs.readFileSync(path.join(dir, 'doc.md'), 'utf8'), before);
+    });
+
+    it('checks an explicit output: one mode, matching extension, no silent overwrite', async () => {
+        const two = await call('export_document', { path: 'doc.md', mode: ['pdf', 'html'], output: 'x.pdf' });
+        assert.match(two.content[0].text, /exactly one value/);
+        const ext = await call('export_document', { path: 'doc.md', mode: ['html'], output: 'other.md' });
+        assert.match(ext.content[0].text, /writes \.html/);
+
+        fs.writeFileSync(path.join(dir, 'taken.html'), 'keep me');
+        const taken = await call('export_document', { path: 'doc.md', mode: ['html'], output: 'taken.html' });
+        assert.equal(taken.isError, true);
+        assert.equal(fs.readFileSync(path.join(dir, 'taken.html'), 'utf8'), 'keep me');
+
+        const replaced = await call('export_document', { path: 'doc.md', mode: ['html'], output: 'taken.html', overwrite: true });
+        assert.ok(!replaced.isError, replaced.content[0].text);
+        assert.ok(fs.statSync(path.join(dir, 'taken.html')).size > 1000);
+    });
+
+    it('reports a missing folder plainly', async () => {
+        const r = await call('list_themes', { directory: 'no/such/folder' });
+        assert.equal(r.isError, true);
+        assert.match(r.content[0].text, /Folder does not exist/);
+    });
+
     it('serves the frontmatter schema', async () => {
         const res = await client.readResource({ uri: 'platen://frontmatter-schema' });
         const schema = JSON.parse((res.contents[0] as { text: string }).text);
         assert.ok(schema.properties && 'Title' in schema.properties);
+    });
+});
+
+describe('cli runner', () => {
+    it('stops the CLI and everything it started when the call is cancelled', async () => {
+        const work = fs.mkdtempSync(path.join(os.tmpdir(), 'platen-mcp-abort-'));
+        try {
+            fs.writeFileSync(path.join(work, 'doc.md'), DOC);
+            const ac = new AbortController();
+            // --watch runs until something stops it.
+            const pending = createCliRunner(CLI)(['--watch', '--no-bump', '--mode', 'html', 'doc.md'],
+                { cwd: work, timeoutMs: 60_000, signal: ac.signal });
+            setTimeout(() => ac.abort(), 1500);
+            const r = await pending;
+            assert.equal(r.aborted, true);
+            assert.equal(r.timedOut, false);
+        } finally {
+            fs.rmSync(work, { recursive: true, force: true });
+        }
+    });
+
+    it('treats an already-cancelled call as cancelled without starting anything', async () => {
+        const ac = new AbortController();
+        ac.abort();
+        const r = await createCliRunner(CLI)(['--version'], { cwd: os.tmpdir(), timeoutMs: 10_000, signal: ac.signal });
+        assert.equal(r.aborted, true);
     });
 });
 

@@ -123,8 +123,9 @@ jobs:
       - name: Build a .vsix per platform
         working-directory: vscode-extension
         run: |
-          # bundle.js builds the MCP server with esbuild from mcp-server/.
-          (cd ../mcp-server && npm ci)
+          # bundle.js builds the MCP server with esbuild from mcp-server/;
+          # its tests run against the CLI built above before it ships.
+          (cd ../mcp-server && npm ci && npm test)
           npm ci
           npm run compile
           npm run lint

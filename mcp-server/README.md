@@ -50,8 +50,16 @@ or run the CLI's `--setup` once.
 
 Resource: `platen://frontmatter-schema`, the JSON Schema of every frontmatter key.
 
-Relative paths resolve against the server's working directory; absolute paths
-are safest. Cutting a release (`release: true`) writes to the source
+Relative paths (documents, `output`, and a `theme` or `template` given as a
+folder or file) resolve against the server's working directory; absolute paths
+are safest. An explicit `output` needs a single `mode` and the matching
+extension, never replaces an existing file without `overwrite: true`, and an
+export never lands on the source document, symlinks and case-insensitive names
+included. `mode: ["debug"]` also keeps the intermediate HTML beside the
+document.
+
+A cancelled call, or a server that is stopped, ends the CLI run and everything
+it started (WeasyPrint, Chromium). Cutting a release (`release: true`) writes to the source
 document, so it needs `updateSource: true` and a document whose `Status` is
 `Released`.
 

@@ -111,7 +111,13 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
 
     // The MCP server, offered to VS Code's MCP clients (Copilot agent mode and
     // others) with nothing to configure. Only where the editor has the API.
-    registerMcpServer(context);
+    // Guarded: a failure here (a policy that turns MCP off, an API change)
+    // must not cost the user export-on-save and everything wired below it.
+    try {
+        registerMcpServer(context);
+    } catch (err: unknown) {
+        output.appendLine(`[mcp] not offered to VS Code: ${err instanceof Error ? err.message : String(err)}`);
+    }
 
     // Zero-config auto-export: saving a Markdown document that asked to be
     // exported runs the same export the "Export" command would, with no
@@ -1434,6 +1440,7 @@ function registerMcpServer(context: vscode.ExtensionContext): void {
                 themePaths: cfg.get<string[]>('themePaths'),
                 cliScript: cli?.baseArgs[0] ?? null,
                 inheritedThemePath: process.env.EXPORT_THEME_PATH,
+                infographicIcons: cfg.get<string>('infographicIcons'),
             });
 
             const def = new vscode.McpStdioServerDefinition(

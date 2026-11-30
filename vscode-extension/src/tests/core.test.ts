@@ -899,6 +899,11 @@ describe('mcpServerEnv', () => {
         assert.equal(mcpServerEnv({ themePaths: ['/t1'], env: { EXPORT_THEME_PATH: '/set' }, delimiter: ':' })
             .EXPORT_THEME_PATH, '/t1:/set');
     });
+    it('carries the infographic-icons privacy choice, but not the default', () => {
+        assert.equal(mcpServerEnv({ infographicIcons: 'none' }).EXPORT_INFOGRAPHIC_ICONS, 'none');
+        assert.equal(mcpServerEnv({ infographicIcons: ' weavefox ' }).EXPORT_INFOGRAPHIC_ICONS, 'weavefox');
+        assert.equal('EXPORT_INFOGRAPHIC_ICONS' in mcpServerEnv({ infographicIcons: DEFAULT_INFOGRAPHIC_ICONS }), false);
+    });
     it('sets no EXPORT_THEME_PATH without theme folders', () => {
         assert.equal('EXPORT_THEME_PATH' in mcpServerEnv({ themePaths: [' '], inheritedThemePath: '/old' }), false);
     });

@@ -15,6 +15,32 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `npm run bundle` builds the server as one self-contained file
   (`bundle/index.js`, esbuild) for the VS Code extension to ship. It needs no
   `node_modules` beside it.
+- `export_document` takes `overwrite`.
+
+### Fixed
+
+- **An explicit `output` could replace the source document.** `output:
+  "DOC.md"` for `doc.md` on a case-insensitive disk, or a symlink pointing at
+  the document, passed the CLI's string compare and the export overwrote the
+  Markdown with HTML. An explicit `output` now needs a single `mode` and the
+  matching extension, refuses an existing file without `overwrite`, and no
+  export lands on the document (compared by file identity, not by name).
+  `export_document` is now marked destructive for clients that confirm such
+  calls.
+- **Stopping the server or cancelling a call left the CLI running.** Runs live
+  in their own process group, so neither a signal to the server nor a
+  cancelled request reached them, and an export kept writing. Cancellation and
+  SIGTERM, SIGINT, SIGHUP or a closed stdin now end every run and everything it
+  started.
+- Output is captured as bytes and decoded once, so a multi-byte character
+  split across chunks is no longer garbled, and output over the cap is an
+  error instead of a silently cut result.
+- A `theme` or `template` given as a relative path resolves against the
+  server's working directory like every other path; a missing `directory` is
+  reported as such instead of as a spawn error; a `PLATEN_CLI` that is not a
+  CLI build fails with a clear message.
+- `npm test` names its test file: the directory form fails on Node 22, which
+  CI runs.
 
 ## [0.1.0] - 2026-11-30
 

@@ -814,9 +814,18 @@ export function mcpServerEnv(opts: {
     cliScript?: string | null;
     inheritedThemePath?: string;
     delimiter?: string;
+    /** `platenMarkdownExport.infographicIcons`: a privacy choice, so the server must honour it too. */
+    infographicIcons?: string;
 }): Record<string, string> {
     const out: Record<string, string> = { ...(opts.env ?? {}) };
     if (opts.cliScript && opts.cliScript.toLowerCase().endsWith('.js')) out.PLATEN_CLI = opts.cliScript;
+
+    // Same rule as `buildCliArgs`: only a choice that differs from the CLI's
+    // default is passed, so EXPORT_INFOGRAPHIC_ICONS still applies otherwise.
+    // Without this, a user who chose `none` so nothing leaves the machine had
+    // icon names sent to Iconify by every export an agent ran.
+    const icons = (opts.infographicIcons ?? '').trim();
+    if (icons && icons !== DEFAULT_INFOGRAPHIC_ICONS) out.EXPORT_INFOGRAPHIC_ICONS = icons;
 
     const folders = (opts.themePaths ?? []).map(p => (p || '').trim()).filter(Boolean);
     const existing = out.EXPORT_THEME_PATH ?? opts.inheritedThemePath;

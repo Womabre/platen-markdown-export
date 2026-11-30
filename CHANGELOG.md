@@ -20,7 +20,16 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   later). Copilot agent mode and other MCP clients in VS Code get the Platen
   tools with nothing to configure. The server ships inside the .vsix as one
   ~1.3 MB file and runs on the extension's own CLI, Node, `env` and theme
-  folders. New setting `platenMarkdownExport.mcp.enabled` (default on).
+  folders. New setting `platenMarkdownExport.mcp.enabled` (default on,
+  user only).
+
+### Fixed
+
+- **Output cut at 8 KB under Node 20 on macOS.** A run whose whole result is
+  text (`--frontmatter-schema`, `--init`, `--list-* --json`, `--inspect`)
+  exited straight after writing it, and a reader that drained the pipe slowly
+  got the first 8 KB and exit 0: a cut JSON document or half a template, as a
+  success. The CLI now exits once stdout and stderr have flushed.
 
 ## [1.5.8] - 2026-11-30
 
