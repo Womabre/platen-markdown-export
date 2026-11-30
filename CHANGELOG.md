@@ -8,6 +8,21 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.5.8] - 2026-11-30
+
+### Fixed
+
+- **draw.io is found on Windows on ARM.** The arm64 draw.io installer puts the
+  app in `Program Files (x86)`, a folder the lookup never checked, so `--setup`
+  installed draw.io and then reported it missing. The lookup now checks
+  `Program Files (x86)` too, takes the Program Files folders from the
+  environment rather than assuming `C:`, and falls back to the path draw.io's
+  uninstall entry records in the registry.
+- **`--setup` no longer reports an installed draw.io as a failed install.**
+  winget exits non-zero with "No available upgrade found" when draw.io is
+  already there, which `--setup` read as "Automatic draw.io install failed".
+  It now looks for draw.io again before saying so.
+
 ## [1.5.7] - 2026-11-30
 
 ### Fixed

@@ -1,8 +1,10 @@
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import * as os   from 'os';
+import * as path from 'path';
 import { drawioImgTag, srcOf, parseDrawioSrc, findDrawioImages,
-         isProbablyInstalled, renderDrawioDiagrams } from '../drawio';
+         isProbablyInstalled, renderDrawioDiagrams,
+         windowsDrawioCandidates, parseDrawioDisplayIcons } from '../drawio';
 import { warningCount, resetWarnings, setQuiet } from '../logger';
 
 describe('drawioImgTag', () => {
@@ -233,5 +235,60 @@ describe('isProbablyInstalled', () => {
 
     it('probes a path that does exist', () => {
         assert.equal(isProbablyInstalled(process.execPath), true);
+    });
+});
+
+describe('windowsDrawioCandidates', () => {
+    const env = {
+        ProgramFiles: 'C:\\Program Files',
+        'ProgramFiles(x86)': 'C:\\Program Files (x86)',
+        LOCALAPPDATA: 'C:\\Users\\w\\AppData\\Local',
+    };
+
+    it('includes Program Files (x86), where the arm64 installer puts draw.io', () => {
+        // The reported case: draw.io 32.7.4 arm64 via winget on Windows on ARM.
+        assert.ok(windowsDrawioCandidates(env).includes('C:\\Program Files (x86)\\draw.io\\draw.io.exe'));
+    });
+
+    it('keeps the x64 and per-user locations', () => {
+        const c = windowsDrawioCandidates(env);
+        assert.ok(c.includes('C:\\Program Files\\draw.io\\draw.io.exe'));
+        assert.ok(c.includes('C:\\Users\\w\\AppData\\Local\\Programs\\draw.io\\draw.io.exe'));
+    });
+
+    it('follows the environment when Windows is not on C:', () => {
+        const c = windowsDrawioCandidates({ ...env, ProgramFiles: 'D:\\Apps', 'ProgramFiles(x86)': 'D:\\Apps (x86)' });
+        assert.ok(c.includes('D:\\Apps\\draw.io\\draw.io.exe'));
+        assert.ok(c.includes('D:\\Apps (x86)\\draw.io\\draw.io.exe'));
+    });
+
+    it('never yields a relative path', () => {
+        for (const c of windowsDrawioCandidates({ LOCALAPPDATA: '' })) {
+            assert.ok(path.win32.isAbsolute(c), c);
+        }
+    });
+});
+
+describe('parseDrawioDisplayIcons', () => {
+    it('reads draw.io out of reg query output, dropping the icon index', () => {
+        const out = [
+            'HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\27a75bf3-be48-5c35-934f-8491cf108abe',
+            '    DisplayIcon    REG_SZ    C:\\Program Files (x86)\\draw.io\\draw.io.exe,0',
+            '',
+            'HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Other',
+            '    DisplayIcon    REG_SZ    C:\\Program Files\\Other\\other.exe',
+            'End of search: 2 match(es) found.',
+        ].join('\r\n');
+        assert.deepEqual(parseDrawioDisplayIcons(out), ['C:\\Program Files (x86)\\draw.io\\draw.io.exe']);
+    });
+
+    it('accepts a quoted path with no icon index', () => {
+        const out = '    DisplayIcon    REG_EXPAND_SZ    "D:\\Tools\\draw.io\\draw.io.exe"';
+        assert.deepEqual(parseDrawioDisplayIcons(out), ['D:\\Tools\\draw.io\\draw.io.exe']);
+    });
+
+    it('ignores other apps and empty output', () => {
+        assert.deepEqual(parseDrawioDisplayIcons('    DisplayIcon    REG_SZ    C:\\x\\notdraw.io.exe.bak'), []);
+        assert.deepEqual(parseDrawioDisplayIcons(''), []);
     });
 });

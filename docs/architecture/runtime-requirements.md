@@ -20,7 +20,7 @@ Only for rendering Mermaid diagrams, headless.
 
 ## draw.io desktop app
 
-Only for rendering `.drawio` diagram references. `findDrawioCli` (`drawio.ts`) looks at known install paths and PATH. `ensureDrawio` (`bootstrap.ts`) installs it through winget, Homebrew cask or snap, alongside WeasyPrint and Chromium.
+Only for rendering `.drawio` diagram references. `findDrawioCli` (`drawio.ts`) looks at PATH and the known install folders; on Windows those are Program Files, Program Files (x86) (where the arm64 installer goes) and `%LOCALAPPDATA%\Programs`, and when none holds draw.io it reads the path from draw.io's uninstall entry in the registry. A non-zero winget exit is not proof draw.io is missing: winget fails with "No available upgrade found" when it is already installed, so `ensureDrawio` looks again before reporting a failed install. `ensureDrawio` (`bootstrap.ts`) installs it through winget, Homebrew cask or snap, alongside WeasyPrint and Chromium.
 
 ## Web fonts
 

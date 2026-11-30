@@ -568,6 +568,13 @@ function ensureDrawio(): void {
             return;
         }
     } catch {
+        // winget exits non-zero with "No available upgrade found" when draw.io
+        // is already installed, so a failed install command is not proof that
+        // draw.io is missing. Look again before telling the user to install it.
+        if (findDrawioCli(true)) {
+            log('draw.io is already installed');
+            return;
+        }
         warn(`Automatic draw.io install failed. ${manualHint}`);
         return;
     }

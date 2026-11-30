@@ -24,6 +24,8 @@
  * draw.io CLI discovery order:
  *   1. `drawio` in PATH (e.g. installed via Homebrew or apt)
  *   2. /Applications/draw.io.app/Contents/MacOS/draw.io  (macOS .app bundle)
+ *   3. Windows: Program Files, Program Files (x86) and %LOCALAPPDATA%\\Programs
+ *   4. Windows: the path draw.io's uninstall entry names, when 3 finds nothing
  */
 
 import * as fs   from 'fs';
@@ -52,17 +54,70 @@ const runDrawio = createLimiter(Math.min(CONFIG.concurrency, 2));
 
 // ── CLI discovery ─────────────────────────────────────────────────────────────
 
-const DRAWIO_LOCAL_APP_DATA = windowsAppDir('Local');
+/**
+ * Where a Windows draw.io install can land.
+ *
+ * The x64 installer goes to `Program Files`, a per-user install to
+ * `%LOCALAPPDATA%\Programs`. The arm64 installer is a 32-bit NSIS build, so
+ * its `$PROGRAMFILES` resolves to `Program Files (x86)` even though the app
+ * inside is native arm64 — which is how 1.5.7 on Windows on ARM installed
+ * draw.io and then could not find it. The folders come from the environment
+ * because Windows need not live on `C:`.
+ */
+export function windowsDrawioCandidates(env: NodeJS.ProcessEnv = process.env): string[] {
+    const localAppData = windowsAppDir('Local', env);
+    const roots = [
+        env.ProgramFiles || 'C:\\Program Files',
+        env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)',
+        // Dropped rather than degraded: joining an empty %LOCALAPPDATA% produced the
+        // relative `Programs/draw.io/draw.io.exe`, probed against whatever directory
+        // the export was running in. See `windowsAppDir`.
+        localAppData && path.win32.join(localAppData, 'Programs'),
+    ].filter((r): r is string => Boolean(r));
+    return [...new Set(roots.map(r => path.win32.join(r, 'draw.io', 'draw.io.exe')))];
+}
+
+/**
+ * Pulls draw.io's executable out of `reg query … /s /v DisplayIcon` output.
+ *
+ * Every installer writes an uninstall entry, and draw.io's `DisplayIcon` is its
+ * own exe (`C:\…\draw.io.exe,0`). Reading it finds an install in a folder no
+ * candidate list predicted, instead of adding the next folder after it breaks.
+ */
+export function parseDrawioDisplayIcons(regOutput: string): string[] {
+    const found: string[] = [];
+    for (const line of regOutput.split(/\r?\n/)) {
+        const m = /\bDisplayIcon\s+REG_(?:EXPAND_)?SZ\s+"?(.*?\\draw\.io\.exe)"?(?:,-?\d+)?\s*$/i.exec(line);
+        if (m) found.push(m[1]);
+    }
+    return [...new Set(found)];
+}
+
+const UNINSTALL_KEYS = [
+    'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+    'HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+    'HKLM\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+];
+
+/** draw.io executables named by the Windows uninstall entries. Empty off Windows. */
+function registryDrawioPaths(): string[] {
+    if (process.platform !== 'win32') return [];
+    const found: string[] = [];
+    for (const key of UNINSTALL_KEYS) {
+        try {
+            const out = execFileSync('reg', ['query', key, '/s', '/v', 'DisplayIcon'],
+                { stdio: 'pipe', timeout: 10_000, encoding: 'utf8' });
+            found.push(...parseDrawioDisplayIcons(out));
+        } catch { /* key absent (reg exits 1) — nothing to read */ }
+    }
+    return found;
+}
 
 const DRAWIO_CANDIDATES = [
     'drawio',
     '/Applications/draw.io.app/Contents/MacOS/draw.io',                                  // macOS .app bundle
-    'C:\\Program Files\\draw.io\\draw.io.exe',                                           // Windows system-wide
-    // Dropped rather than degraded: joining an empty %LOCALAPPDATA% produced the
-    // relative `Programs/draw.io/draw.io.exe`, probed against whatever directory
-    // the export was running in. See `windowsAppDir`.
-    DRAWIO_LOCAL_APP_DATA && path.join(DRAWIO_LOCAL_APP_DATA, 'Programs', 'draw.io', 'draw.io.exe'),
-].filter((c): c is string => Boolean(c));
+    ...(process.platform === 'win32' ? windowsDrawioCandidates() : []),
+];
 
 let _cli: string | null | undefined = undefined;
 
@@ -84,8 +139,14 @@ export function isProbablyInstalled(bin: string): boolean {
 /** @param force  Bypass the memoized result — used right after an install attempt. */
 export function findDrawioCli(force = false): string | null {
     if (!force && _cli !== undefined) return _cli;
-    for (const bin of DRAWIO_CANDIDATES) {
-        if (!isProbablyInstalled(bin)) continue;
+    // The registry is read only when no known folder holds draw.io, and only on
+    // Windows: it is the fallback, not the first look.
+    const known = DRAWIO_CANDIDATES.filter(isProbablyInstalled);
+    const anyOnDisk = known.some(bin => bin !== 'drawio');
+    const candidates = anyOnDisk
+        ? known
+        : [...known, ...registryDrawioPaths().filter(isProbablyInstalled)];
+    for (const bin of candidates) {
         try {
             // Still verified by running it: an existing path can be a broken or
             // partial install, and that must not be reported as available.
