@@ -430,16 +430,22 @@ export function installWeasyprintWindowsViaPip(io: BootstrapIo = REAL_IO): void 
 /** Where Homebrew puts its `brew`, Apple Silicon first. */
 export const BREW_CANDIDATES = ['/opt/homebrew/bin/brew', '/usr/local/bin/brew'];
 
+/** Why setup stops on a Mac without Homebrew, and what to do about it. */
+export const HOMEBREW_REQUIRED_MESSAGE =
+    'WeasyPrint on macOS is installed through Homebrew, which also installs the Pango and Cairo libraries it needs.\n' +
+    '  Homebrew is not installed. Install it from https://brew.sh (it asks for your Mac password in Terminal),\n' +
+    '  then run setup again.';
+
 /**
- * The macOS installer's fallback ladder: Homebrew, then pip, then a reason.
+ * The macOS installer: Homebrew, then pip when `brew install` fails, then a reason.
  *
  * Takes the {@link BootstrapIo} seam for the same reason the Windows one does.
- * This ladder had no test at all — every branch needs a Mac with (or without)
- * Homebrew, a failing `brew install`, or a machine with no Python — and it is
- * the path most contributors to this project will actually run. The two
- * outcomes worth pinning are that a successful `brew install` does NOT go on to
- * run pip, and that a machine with neither Homebrew nor Python fails with the
- * sentence that tells you what to install rather than a stack trace.
+ * Every branch needs a Mac with (or without) Homebrew, a failing `brew install`,
+ * or a machine with no Python, and it is the path most contributors to this
+ * project will actually run. The outcomes worth pinning: a successful `brew
+ * install` does NOT go on to run pip, and a Mac without Homebrew stops at once
+ * with the sentence that says to install Homebrew. pip alone cannot install the
+ * Pango and Cairo libraries WeasyPrint runs on.
  */
 export function installWeasyprintMac(io: BootstrapIo = REAL_IO): void {
     const brewPath = BREW_CANDIDATES.find(p => io.exists(p)) ?? null;
@@ -455,7 +461,11 @@ export function installWeasyprintMac(io: BootstrapIo = REAL_IO): void {
         io.log('Installing native dependencies (pango, cairo) via Homebrew...');
         try { io.runVisible(brewPath, ['install', 'pango', 'libffi', 'cairo', 'gdk-pixbuf']); } catch { /* continue */ }
     } else {
-        io.warn('Homebrew not found. For best results install it first: https://brew.sh');
+        // pip installs only WeasyPrint's Python half; the Pango and Cairo
+        // libraries it runs on come from Homebrew on a Mac. Without Homebrew,
+        // pip "succeeded" into a WeasyPrint that could not start, or stopped at
+        // a "brew install python" hint for a Mac that has no brew.
+        io.fail(HOMEBREW_REQUIRED_MESSAGE);
     }
 
     io.log('Installing WeasyPrint via pip...');

@@ -711,6 +711,85 @@ export function dependenciesWithoutNode(found: { weasyprint: boolean; drawio: bo
     ];
 }
 
+// ── The Node.js the CLI runs on ───────────────────────────────────────────────
+
+/** The oldest Node.js the CLI supports (its `engines.node`). */
+export const CLI_MIN_NODE = '20.9.0';
+
+/** Whether `version` (`20.9.0`, `v22.1.0`) is at least `min`. False for anything unparseable. */
+export function nodeVersionAtLeast(version: string, min: string): boolean {
+    const parse = (v: string) => /^v?(\d+)\.(\d+)\.(\d+)/.exec(v.trim())?.slice(1).map(Number);
+    const a = parse(version);
+    const b = parse(min);
+    if (!a || !b) { return false; }
+    for (let i = 0; i < 3; i++) {
+        if (a[i] !== b[i]) { return a[i] > b[i]; }
+    }
+    return true;
+}
+
+/** How to start Node.js for a `.js` CLI: the program, and what it needs in its environment. */
+export interface NodeRuntime {
+    command: string;
+    env: Record<string, string>;
+    /** True when this is VS Code's own runtime, which is always there. */
+    host: boolean;
+}
+
+/**
+ * The Node.js to run the CLI with.
+ *
+ * A `nodePath` the user set wins. Otherwise VS Code's own runtime runs it:
+ * `ELECTRON_RUN_AS_NODE` turns the extension host's Electron binary into plain
+ * Node.js, so a Mac with no Node installed still exports. A fresh Mac with no
+ * Node and no Homebrew used to stop at "spawn node ENOENT", with nothing the
+ * extension could install. VS Code older than 1.90 ships a Node below the
+ * CLI's minimum, and only there is `node` on PATH still the answer.
+ */
+export function nodeRuntime(
+    configuredNodePath: string | undefined,
+    host: { execPath: string; nodeVersion: string },
+): NodeRuntime {
+    const configured = (configuredNodePath ?? '').trim();
+    if (configured) { return { command: configured, env: {}, host: false }; }
+    if (nodeVersionAtLeast(host.nodeVersion, CLI_MIN_NODE)) {
+        return { command: host.execPath, env: { ELECTRON_RUN_AS_NODE: '1' }, host: true };
+    }
+    return { command: 'node', env: {}, host: false };
+}
+
+// ── Homebrew on macOS ─────────────────────────────────────────────────────────
+
+/** Where Homebrew puts its `brew`, Apple Silicon first. Mirrors the CLI's `BREW_CANDIDATES`. */
+export const BREW_CANDIDATES = ['/opt/homebrew/bin/brew', '/usr/local/bin/brew'];
+
+/** Homebrew's official one-line installer, from https://brew.sh. */
+export const HOMEBREW_INSTALL_COMMAND =
+    '/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"';
+
+/**
+ * Whether setup must stop for Homebrew before it can do anything useful.
+ *
+ * On macOS WeasyPrint comes from Homebrew, which also brings the Pango and
+ * Cairo libraries it runs on; pip cannot install those. So with WeasyPrint
+ * missing and no Homebrew, `--setup` can only fail. `weasyprintMissing` is
+ * null when the CLI could not say, which on a Mac without Homebrew means the
+ * same thing.
+ */
+export function needsHomebrewFirst(
+    platform: NodeJS.Platform,
+    brewFound: boolean,
+    weasyprintMissing: boolean | null,
+): boolean {
+    return platform === 'darwin' && !brewFound && weasyprintMissing !== false;
+}
+
+/** What to tell a Mac user who has no Homebrew. */
+export const HOMEBREW_MISSING_MESSAGE =
+    'Platen Markdown Export installs WeasyPrint, the PDF engine, through Homebrew on macOS, '
+    + 'and Homebrew is not on this Mac. Install Homebrew first: it asks for your Mac password '
+    + 'in a terminal. Then run Install Dependencies again.';
+
 /** "A", "A and B", "A, B and C". */
 export function joinNames(names: readonly string[]): string {
     if (names.length <= 1) { return names.join(''); }

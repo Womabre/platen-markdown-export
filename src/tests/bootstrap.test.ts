@@ -487,11 +487,10 @@ describe('installWeasyprintMac', () => {
         assert.ok(didRun(io, '-m pip install --upgrade weasyprint'));
     });
 
-    it('warns, but continues to pip, when Homebrew is not installed at all', () => {
+    it('stops with the Homebrew instruction, and runs nothing, when Homebrew is not installed', () => {
         const io = macIo([]);
-        installWeasyprintMac(io);
-        assert.ok(io.warnings.some(w => /Homebrew not found/.test(w)));
-        assert.ok(didRun(io, '-m pip install --upgrade weasyprint'));
+        assert.throws(() => installWeasyprintMac(io), /Homebrew is not installed.*https:\/\/brew\.sh/s);
+        assert.ok(!didRun(io, 'pip'), 'pip cannot install the Pango and Cairo libraries WeasyPrint needs');
     });
 
     it("uses Homebrew's own Python when the PATH has none", () => {
@@ -510,21 +509,29 @@ describe('installWeasyprintMac', () => {
         assert.ok(didRun(io, '/opt/homebrew/opt/python/bin/python3 -m pip install --upgrade weasyprint'));
     });
 
-    it('fails with an actionable sentence when there is no Python anywhere', () => {
-        const io = macIo([], { run: () => '' });
+    it('fails with an actionable sentence when brew install fails and there is no Python anywhere', () => {
+        const io = macIo(BREW_CANDIDATES, {
+            runVisible: (_file, args) => { if (args[1] === 'weasyprint') throw new Error('nope'); },
+            run: () => '',
+        });
         assert.throws(() => installWeasyprintMac(io), /Python 3 not found.*brew install python/s);
     });
 
     it('fails with the brew hint when pip itself fails', () => {
-        const io = macIo(['/usr/bin/python3'], {
-            runVisible: (_file, args) => { if (args[0] === '-m') throw new Error('pip exploded'); },
+        const io = macIo([...BREW_CANDIDATES, '/usr/bin/python3'], {
+            runVisible: (_file, args) => {
+                if (args[1] === 'weasyprint') throw new Error('brew exploded');
+                if (args[0] === '-m') throw new Error('pip exploded');
+            },
         });
         assert.throws(() => installWeasyprintMac(io), /pip install weasyprint failed.*brew install weasyprint/s);
     });
 
     it("puts pip's --user script directory on PATH when it exists", () => {
         const pipBin = path.join('/Users/test', 'Library', 'Python', '3.13', 'bin');
-        const io = macIo([pipBin]);
+        const io = macIo([...BREW_CANDIDATES, pipBin], {
+            runVisible: (_file, args) => { if (args[1] === 'weasyprint') throw new Error('brew exploded'); },
+        });
         installWeasyprintMac(io);
         assert.ok(didRun(io, `prependPath ${pipBin}`));
     });
@@ -532,7 +539,8 @@ describe('installWeasyprintMac', () => {
     it('does not fail the install when the PATH probe throws', () => {
         // Best-effort by design: WeasyPrint is already installed by this point,
         // so a failure to make its scripts findable must not undo the install.
-        const io = macIo(['/usr/bin/python3'], {
+        const io = macIo([...BREW_CANDIDATES, '/usr/bin/python3'], {
+            runVisible: (_file, args) => { if (args[1] === 'weasyprint') throw new Error('brew exploded'); },
             run: (file, args) => {
                 if (args[0] === '-c') throw new Error('python vanished');
                 return pythonRun()(file, args);

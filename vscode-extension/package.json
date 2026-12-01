@@ -2,7 +2,7 @@
   "name": "platen-markdown-export-vscode",
   "displayName": "Platen Markdown Export",
   "description": "Export Markdown (or HTML) to print-quality PDF / standalone HTML via the platen-markdown-export CLI.",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "license": "MIT",
   "private": true,
   "publisher": "Womabre",
@@ -214,9 +214,9 @@
         },
         "platenMarkdownExport.nodePath": {
           "type": "string",
-          "default": "node",
+          "default": "",
           "scope": "machine",
-          "markdownDescription": "Node.js executable used to run the CLI when cliPath points to a .js file.\n\nUser-settable only (`machine` scope): it names a program to execute."
+          "markdownDescription": "Node.js executable used to run the CLI. Leave empty to use VS Code's own runtime, which needs no Node.js install (VS Code 1.90 or newer; older versions fall back to `node` on PATH).\n\nUser-settable only (`machine` scope): it names a program to execute."
         },
         "platenMarkdownExport.theme": {
           "type": "string",

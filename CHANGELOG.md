@@ -8,6 +8,25 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-01
+
+### Fixed
+
+- **The VS Code extension no longer needs Node.js installed.** It runs the CLI
+  on VS Code's own runtime (`ELECTRON_RUN_AS_NODE`), so a fresh Mac with no
+  Node and no Homebrew no longer stops at `spawn node ENOENT` with nothing it
+  can install. The same runtime starts the MCP server. A `nodePath` you set
+  still wins (its default is now empty), and VS Code older than 1.90 falls back
+  to `node` on PATH. draw.io, itself an Electron app, is started without the
+  variable.
+- **macOS setup without Homebrew says what to do.** `--setup` used to warn,
+  try pip, and end at "Python 3 not found. Install it with: brew install
+  python" on a Mac that has no brew; even with Python, pip cannot install the
+  Pango and Cairo libraries WeasyPrint needs. It now stops at once and says to
+  install Homebrew from https://brew.sh. The extension checks for Homebrew
+  before running setup and offers **Install Homebrew in Terminal**, which opens
+  a terminal with Homebrew's official installer typed in for you to run.
+
 ## [1.6.0] - 2026-11-30
 
 ### Added

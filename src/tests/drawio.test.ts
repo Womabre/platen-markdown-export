@@ -4,7 +4,7 @@ import * as os   from 'os';
 import * as path from 'path';
 import { drawioImgTag, srcOf, parseDrawioSrc, findDrawioImages,
          isProbablyInstalled, renderDrawioDiagrams,
-         windowsDrawioCandidates, parseDrawioDisplayIcons } from '../drawio';
+         windowsDrawioCandidates, parseDrawioDisplayIcons, drawioEnv } from '../drawio';
 import { warningCount, resetWarnings, setQuiet } from '../logger';
 
 describe('drawioImgTag', () => {
@@ -290,5 +290,18 @@ describe('parseDrawioDisplayIcons', () => {
     it('ignores other apps and empty output', () => {
         assert.deepEqual(parseDrawioDisplayIcons('    DisplayIcon    REG_SZ    C:\\x\\notdraw.io.exe.bak'), []);
         assert.deepEqual(parseDrawioDisplayIcons(''), []);
+    });
+});
+
+describe('drawioEnv', () => {
+    it("drops ELECTRON_RUN_AS_NODE, which the VS Code extension sets for this CLI, and keeps the rest", () => {
+        const env = drawioEnv({ ELECTRON_RUN_AS_NODE: '1', PATH: '/usr/bin', HOME: '/Users/test' });
+        assert.deepEqual(env, { PATH: '/usr/bin', HOME: '/Users/test' });
+    });
+
+    it('does not change the environment it was given', () => {
+        const given = { ELECTRON_RUN_AS_NODE: '1' };
+        drawioEnv(given);
+        assert.equal(given.ELECTRON_RUN_AS_NODE, '1');
     });
 });

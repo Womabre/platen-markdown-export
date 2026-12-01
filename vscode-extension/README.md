@@ -11,19 +11,26 @@ dependencies, and every theme asset (see [Package a .vsix](#package-a-vsix) for
 how). There's nothing to build in your workspace and nothing to point
 `cliPath` at — it's only there as an override for CLI development.
 
-Four dependencies genuinely can't ship inside a `.vsix` because they aren't npm
-packages: **Node.js** itself (the CLI runs as an external process so it can own
-native deps without crashing the extension host), **WeasyPrint** (a Python
-package + native libs), **Chromium** (Playwright's browser download, needed for
-Mermaid diagrams) and **draw.io** (the desktop app, needed for `.drawio`
-diagrams). When the extension starts it checks for all four and, if anything is
-missing, asks **one** question naming everything missing. **Install** installs
-all of it in one go — Node.js first (winget on Windows, Homebrew on macOS), then
-the rest through the CLI's `--setup` — under a single progress notification,
-followed by one message saying how it went. **Not now** asks again the next time
-VS Code starts; **Don't ask again** stays quiet until something *else* goes
-missing. On Linux, Node.js needs administrator rights an extension cannot ask
-for, so the result message offers the install command to copy instead.
+The CLI runs as its own process, so it can own native dependencies without
+crashing the extension host, and it runs on **VS Code's own Node.js runtime**:
+there is no Node.js to install (VS Code 1.90 or newer; older versions fall back
+to `node` on PATH, and `platenMarkdownExport.nodePath` picks one yourself).
+
+Three dependencies genuinely can't ship inside a `.vsix` because they aren't npm
+packages: **WeasyPrint** (a Python package + native libs), **Chromium**
+(Playwright's browser download, needed for Mermaid diagrams) and **draw.io**
+(the desktop app, needed for `.drawio` diagrams). When the extension starts it
+checks for all of them and, if anything is missing, asks **one** question naming
+everything missing. **Install** installs all of it in one go through the CLI's
+`--setup`, under a single progress notification, followed by one message saying
+how it went. **Not now** asks again the next time VS Code starts; **Don't ask
+again** stays quiet until something *else* goes missing.
+
+On macOS, WeasyPrint and the Pango and Cairo libraries it runs on come from
+[Homebrew](https://brew.sh). On a Mac without Homebrew the extension says so
+before anything else and offers **Install Homebrew in Terminal**: a terminal
+opens with Homebrew's official installer typed in, for you to read and run (it
+asks for your Mac password). Run **Install Dependencies** again afterwards.
 
 ## Features
 
@@ -58,7 +65,7 @@ for, so the result message offers the install command to copy instead.
   - `Platen Markdown Export: Export as PDF + HTML`
   - `Platen Markdown Export: Export and cut a release` — the only thing that bumps the
     revision and resets `Status`. Nothing automatic does.
-  - `Platen Markdown Export: Install runtime dependencies` — installs whatever is missing (Node.js, WeasyPrint,
+  - `Platen Markdown Export: Install runtime dependencies` — installs whatever is missing (WeasyPrint,
     Chromium, draw.io) straight away, without asking first.
   - `Platen Markdown Export: Refresh Preview Themes` — rebuilds the preview stylesheets
     after you edit a theme's CSS (theme-folder changes rebuild them on their own).
@@ -98,7 +105,7 @@ someone else's repository and saving a Markdown file with a `Mode:` key ran
 | Setting | Default | CLI flag | Scope |
 | --- | --- | --- | --- |
 | `platenMarkdownExport.cliPath` | `""` (auto) | — | user only |
-| `platenMarkdownExport.nodePath` | `"node"` | — | user only |
+| `platenMarkdownExport.nodePath` | `""` (VS Code's runtime) | — | user only |
 | `platenMarkdownExport.theme` | `""` | `--theme` | workspace |
 | `platenMarkdownExport.mode` | `""` | `--mode` | workspace |
 | `platenMarkdownExport.stylesheet` | `""` | `--stylesheet` | workspace |

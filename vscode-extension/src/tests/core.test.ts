@@ -18,6 +18,7 @@ import {
     parseSetupStatus, dependenciesWithoutNode, joinNames, dependencyPromptMessage,
     shouldAskAboutDependencies, nodeInstallFailure, installResultMessage, missingKey, type Dependency,
     mcpServerScript, mcpServerEnv, MCP_SERVER_PACKAGED,
+    CLI_MIN_NODE, nodeVersionAtLeast, nodeRuntime, needsHomebrewFirst, HOMEBREW_INSTALL_COMMAND,
 } from '../core';
 
 /**
@@ -692,6 +693,61 @@ describe('dependenciesWithoutNode', () => {
         assert.deepEqual(deps.map(d => [d.id, d.installed]), [
             ['node', false], ['weasyprint', true], ['chromium', false], ['drawio', false],
         ]);
+    });
+});
+
+describe('nodeVersionAtLeast', () => {
+    it('compares major, minor and patch as numbers, with or without a leading v', () => {
+        assert.equal(nodeVersionAtLeast('20.9.0', '20.9.0'), true);
+        assert.equal(nodeVersionAtLeast('v20.10.0', '20.9.0'), true);
+        assert.equal(nodeVersionAtLeast('24.22.1', CLI_MIN_NODE), true);
+        assert.equal(nodeVersionAtLeast('20.8.9', '20.9.0'), false);
+        assert.equal(nodeVersionAtLeast('18.18.2', CLI_MIN_NODE), false);
+    });
+
+    it('says no to a version it cannot read', () => {
+        assert.equal(nodeVersionAtLeast('', CLI_MIN_NODE), false);
+        assert.equal(nodeVersionAtLeast('latest', CLI_MIN_NODE), false);
+    });
+});
+
+describe('nodeRuntime', () => {
+    const modern = { execPath: '/Applications/Code Helper (Plugin)', nodeVersion: '22.15.1' };
+    const old    = { execPath: '/Applications/Code Helper (Plugin)', nodeVersion: '18.15.0' };
+
+    it("runs on VS Code's own runtime when no nodePath is set, so no Node.js install is needed", () => {
+        for (const unset of [undefined, '', '   ']) {
+            assert.deepEqual(nodeRuntime(unset, modern),
+                { command: modern.execPath, env: { ELECTRON_RUN_AS_NODE: '1' }, host: true });
+        }
+    });
+
+    it('takes a nodePath the user set at face value, with nothing added to its environment', () => {
+        assert.deepEqual(nodeRuntime('/opt/homebrew/bin/node', modern),
+            { command: '/opt/homebrew/bin/node', env: {}, host: false });
+        assert.deepEqual(nodeRuntime('node', modern), { command: 'node', env: {}, host: false });
+    });
+
+    it("falls back to node on PATH when VS Code's runtime is older than the CLI supports", () => {
+        assert.deepEqual(nodeRuntime(undefined, old), { command: 'node', env: {}, host: false });
+    });
+});
+
+describe('needsHomebrewFirst', () => {
+    it('stops a Mac with no Homebrew whose WeasyPrint is missing or unknown', () => {
+        assert.equal(needsHomebrewFirst('darwin', false, true), true);
+        assert.equal(needsHomebrewFirst('darwin', false, null), true);
+    });
+
+    it('lets setup run when Homebrew is there, WeasyPrint is already installed, or it is not a Mac', () => {
+        assert.equal(needsHomebrewFirst('darwin', true, true), false);
+        assert.equal(needsHomebrewFirst('darwin', false, false), false);
+        assert.equal(needsHomebrewFirst('win32', false, true), false);
+        assert.equal(needsHomebrewFirst('linux', false, null), false);
+    });
+
+    it("offers Homebrew's own installer from its own host", () => {
+        assert.match(HOMEBREW_INSTALL_COMMAND, /^\/bin\/bash -c "\$\(curl -fsSL https:\/\/raw\.githubusercontent\.com\/Homebrew\/install\/HEAD\/install\.sh\)"$/);
     });
 });
 

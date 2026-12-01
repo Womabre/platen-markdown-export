@@ -6,8 +6,8 @@ Several bundled themes ship a feature-demo sample under their folder, e.g. [them
 
 ## Requirements
 
-- **Node.js ≥ 20.9**
-- **WeasyPrint** — the PDF engine (macOS/Linux: `brew install weasyprint` / `pip install weasyprint`; Windows: `--setup` downloads a pinned, SHA-256-verified standalone executable from [WeasyPrint's GitHub releases](https://github.com/Kozea/WeasyPrint/releases) — no Python or GTK runtime needed)
+- **Node.js ≥ 20.9** (the VS Code extension runs the CLI on VS Code's own runtime, so it needs no separate install)
+- **WeasyPrint** — the PDF engine (macOS: `brew install weasyprint`, so `--setup` needs [Homebrew](https://brew.sh) there; Linux: `pip install weasyprint`; Windows: `--setup` downloads a pinned, SHA-256-verified standalone executable from [WeasyPrint's GitHub releases](https://github.com/Kozea/WeasyPrint/releases) — no Python or GTK runtime needed)
 - **Playwright** *(optional dependency)* — only needed for Mermaid diagrams, and installed by default. Declaring it optional means an install that cannot fetch it (an offline registry, an unsupported platform) still succeeds, and a document containing a Mermaid diagram then fails with a sentence naming the remedy rather than a stack trace. To drop it deliberately, remove the package (`npm uninstall playwright`) — **not** `npm install --omit=optional`, which is not package-scoped and would also strip sharp's platform binaries, breaking image handling. The browser itself is a separate download: `npx playwright install chromium`, or `--setup`.
 - **draw.io desktop app** *(optional)* — only needed to render `.drawio` diagrams (`--setup` installs it too)
 - **Graphviz** — nothing to install. `@hpcc-js/wasm-graphviz` is a regular (non-optional) dependency: a pure WASM build with zero runtime deps, so `npm install` alone is enough — no `--setup` step, no browser, no network.

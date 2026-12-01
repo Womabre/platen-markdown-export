@@ -13,6 +13,8 @@ import {
     parseSetupStatus, dependenciesWithoutNode, joinNames, dependencyPromptMessage,
     shouldAskAboutDependencies, nodeInstallFailure, installResultMessage, missingKey, type Dependency,
     mcpServerScript, mcpServerEnv,
+    nodeRuntime, type NodeRuntime, needsHomebrewFirst, BREW_CANDIDATES,
+    HOMEBREW_INSTALL_COMMAND, HOMEBREW_MISSING_MESSAGE,
 } from './core';
 import { loadPreviewKit, previewMarkdownItPlugin, type PreviewHost, type PreviewKit } from './preview';
 import { newDocument, frontmatterWizard, type WizardHost } from './wizard';
@@ -490,7 +492,7 @@ function resolveTarget(uri?: vscode.Uri): vscode.Uri | undefined {
  */
 function resolveCli(context: vscode.ExtensionContext, target: vscode.Uri): { command: string; baseArgs: string[] } | undefined {
     const cfg = vscode.workspace.getConfiguration('platenMarkdownExport');
-    const nodePath = cfg.get<string>('nodePath') || 'node';
+    const nodePath = cliRuntime().command;
     const configured = (cfg.get<string>('cliPath') || '').trim();
 
     const isJs = (p: string) => p.toLowerCase().endsWith('.js');
@@ -535,10 +537,24 @@ function resolveCli(context: vscode.ExtensionContext, target: vscode.Uri): { com
 }
 
 
-function buildEnv(): NodeJS.ProcessEnv {
+/** The Node.js a `.js` CLI runs on: `nodePath` when set, else VS Code's own (see `nodeRuntime`). */
+function cliRuntime(): NodeRuntime {
+    const cfg = vscode.workspace.getConfiguration('platenMarkdownExport');
+    return nodeRuntime(cfg.get<string>('nodePath'),
+        { execPath: process.execPath, nodeVersion: process.versions.node });
+}
+
+/**
+ * The environment for a child process. Pass the command being started: when it
+ * is VS Code's own runtime, it also gets `ELECTRON_RUN_AS_NODE`, without which
+ * it would start as an Electron app instead of running the CLI.
+ */
+function buildEnv(command?: string): NodeJS.ProcessEnv {
     const cfg = vscode.workspace.getConfiguration('platenMarkdownExport');
     const extra = cfg.get<Record<string, string>>('env') ?? {};
-    return { ...process.env, ...extra };
+    const runtime = cliRuntime();
+    const runtimeEnv = command !== undefined && command === runtime.command ? runtime.env : {};
+    return { ...process.env, ...extra, ...runtimeEnv };
 }
 
 async function runExport(
@@ -646,7 +662,11 @@ function cliUsesNode(cli: ResolvedCli): boolean {
 }
 
 function cliReady(cli: ResolvedCli): boolean {
-    return !cliUsesNode(cli) || isNodeAvailable(cli.command);
+    if (!cliUsesNode(cli)) { return true; }
+    const runtime = cliRuntime();
+    // VS Code's own runtime is the process running this code: it is there.
+    if (runtime.host && cli.command === runtime.command) { return true; }
+    return isNodeAvailable(cli.command);
 }
 
 /**
@@ -764,6 +784,7 @@ async function installDependencies(cli: ResolvedCli, missing: readonly Dependenc
     const rest = missing.filter(d => d.id !== 'node');
     const failed: string[] = [];
     let nodeFailed = false;
+    let homebrewMissing = false;
 
     await vscode.window.withProgress(
         { location: vscode.ProgressLocation.Notification, title: 'Platen Markdown Export', cancellable: false },
@@ -773,6 +794,14 @@ async function installDependencies(cli: ResolvedCli, missing: readonly Dependenc
                 if (!(await installNodeForPlatform())) { nodeFailed = true; return; }
             }
             if (!rest.length && !blind) { return; }
+
+            const brewFound = BREW_CANDIDATES.some(p => fs.existsSync(p));
+            if (needsHomebrewFirst(process.platform, brewFound,
+                blind ? null : rest.some(d => d.id === 'weasyprint'))) {
+                output.appendLine(`\n[install skipped] ${HOMEBREW_MISSING_MESSAGE}`);
+                homebrewMissing = true;
+                return;
+            }
 
             progress.report({ message: `installing ${blind ? 'runtime dependencies' : joinNames(rest.map(d => d.name))}…` });
             const exitedCleanly = await runStreamed(cli.command, [...cli.baseArgs, '--setup']);
@@ -803,6 +832,15 @@ async function installDependencies(cli: ResolvedCli, missing: readonly Dependenc
         return;
     }
 
+    if (homebrewMissing) {
+        void vscode.window.showErrorMessage(HOMEBREW_MISSING_MESSAGE, 'Install Homebrew in Terminal', 'Show Output')
+            .then((choice) => {
+                if (choice === 'Install Homebrew in Terminal') { openHomebrewInstaller(); }
+                if (choice === 'Show Output') { output.show(); }
+            });
+        return;
+    }
+
     const installed = blind ? [] : missing.filter(d => !failed.includes(d.name)).map(d => d.name);
     if (failed.length) {
         void vscode.window.showErrorMessage(installResultMessage(installed, failed), 'Show Output')
@@ -810,6 +848,18 @@ async function installDependencies(cli: ResolvedCli, missing: readonly Dependenc
     } else {
         void vscode.window.showInformationMessage(installResultMessage(installed, []));
     }
+}
+
+/**
+ * Opens a terminal with Homebrew's installer typed in but not run.
+ *
+ * The installer asks for the Mac password, which only a real terminal can do,
+ * and it runs a script from the internet: the user reads it and presses Enter.
+ */
+function openHomebrewInstaller(): void {
+    const terminal = vscode.window.createTerminal('Install Homebrew');
+    terminal.show();
+    terminal.sendText(HOMEBREW_INSTALL_COMMAND, false);
 }
 
 /**
@@ -835,14 +885,14 @@ async function ensureCliRunnable(
 
 // ── Node.js discovery + install ──────────────────────────────────────────────
 //
-// Node.js can't ship inside the .vsix (it's a JS runtime, not an npm package),
-// so every .js-form CLI invocation shells out to whatever `nodePath` resolves
-// to. These run inside `installDependencies`' progress notification and report
+// Only reached when VS Code's own runtime cannot run the CLI (VS Code older
+// than 1.90) or a `nodePath` the user set does not start: otherwise
+// `cliRuntime()` answers with VS Code's runtime and nothing is installed. These run inside `installDependencies`' progress notification and report
 // through its single result message, so none of them shows anything itself.
 
 function isNodeAvailable(nodePath: string): boolean {
     try {
-        const result = spawnSync(nodePath, ['--version'], { stdio: 'ignore' });
+        const result = spawnSync(nodePath, ['--version'], { stdio: 'ignore', env: buildEnv(nodePath) });
         return result.error === undefined && result.status === 0;
     } catch {
         return false;
@@ -854,7 +904,7 @@ function runStreamed(command: string, args: string[]): Promise<boolean> {
     output.appendLine('');
     output.appendLine(`$ ${command} ${args.map(quoteArg).join(' ')}`);
     return new Promise<boolean>((resolve) => {
-        const child = spawn(command, args, { env: buildEnv() });
+        const child = spawn(command, args, { env: buildEnv(command) });
         child.stdout?.on('data', (d: Buffer) => output.append(d.toString()));
         child.stderr?.on('data', (d: Buffer) => output.append(d.toString()));
         child.on('error', (err) => {
@@ -996,7 +1046,7 @@ function runCli(
             // Not `unref`'d: we still want the close event. Windows has no process
             // groups to signal, so it gets `taskkill /T` instead.
             const detached = process.platform !== 'win32';
-            const child = spawn(command, args, { cwd, env: buildEnv(), detached });
+            const child = spawn(command, args, { cwd, env: buildEnv(command), detached });
             let lastResultLine = '';
 
             running.add(child);
@@ -1231,7 +1281,7 @@ function captureCli(command: string, args: string[], cwd?: string):
     return new Promise((resolve) => {
         let stdout = '';
         let stderr = '';
-        const child = spawn(command, args, { cwd, env: buildEnv() });
+        const child = spawn(command, args, { cwd, env: buildEnv(command) });
         child.stdout.on('data', (d: Buffer) => { stdout += d.toString(); });
         child.stderr.on('data', (d: Buffer) => { stderr += d.toString(); });
         child.on('error', (err: Error) => {
@@ -1443,8 +1493,9 @@ function registerMcpServer(context: vscode.ExtensionContext): void {
                 infographicIcons: cfg.get<string>('infographicIcons'),
             });
 
+            const runtime = cliRuntime();
             const def = new vscode.McpStdioServerDefinition(
-                'Platen Markdown Export', cfg.get<string>('nodePath') || 'node', [script], env,
+                'Platen Markdown Export', runtime.command, [script], { ...env, ...runtime.env },
                 String(context.extension.packageJSON.version));
             // Relative document paths resolve against the open folder.
             if (folder) def.cwd = folder.uri;
