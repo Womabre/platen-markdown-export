@@ -537,11 +537,41 @@ function resolveCli(context: vscode.ExtensionContext, target: vscode.Uri): { com
 }
 
 
+/** Whether VS Code's binary really runs as Node.js; asked once per session. */
+let hostRuntimeWorks: boolean | undefined;
+
+/**
+ * Asks VS Code's binary for its Node.js version with `ELECTRON_RUN_AS_NODE` set.
+ *
+ * An editor built with Electron's RunAsNode fuse off ignores the variable, and
+ * every export would then start the editor itself instead of the CLI. Only the
+ * expected version back counts as working.
+ */
+function probeHostRuntime(): boolean {
+    try {
+        const result = spawnSync(process.execPath, ['-p', 'process.versions.node'], {
+            env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+            encoding: 'utf8', timeout: 10_000, windowsHide: true,
+        });
+        return result.status === 0 && result.stdout.trim() === process.versions.node;
+    } catch {
+        return false;
+    }
+}
+
 /** The Node.js a `.js` CLI runs on: `nodePath` when set, else VS Code's own (see `nodeRuntime`). */
 function cliRuntime(): NodeRuntime {
     const cfg = vscode.workspace.getConfiguration('platenMarkdownExport');
-    return nodeRuntime(cfg.get<string>('nodePath'),
+    const runtime = nodeRuntime(cfg.get<string>('nodePath'),
         { execPath: process.execPath, nodeVersion: process.versions.node });
+    if (!runtime.host) { return runtime; }
+    if (hostRuntimeWorks === undefined) {
+        hostRuntimeWorks = probeHostRuntime();
+        if (!hostRuntimeWorks) {
+            output.appendLine(`[runtime] ${process.execPath} does not run as Node.js; using node on PATH instead.`);
+        }
+    }
+    return hostRuntimeWorks ? runtime : { command: 'node', env: {}, host: false };
 }
 
 /**
@@ -796,8 +826,12 @@ async function installDependencies(cli: ResolvedCli, missing: readonly Dependenc
             if (!rest.length && !blind) { return; }
 
             const brewFound = BREW_CANDIDATES.some(p => fs.existsSync(p));
-            if (needsHomebrewFirst(process.platform, brewFound,
-                blind ? null : rest.some(d => d.id === 'weasyprint'))) {
+            // A CLI that could not report still ships the module that finds
+            // WeasyPrint, so a WeasyPrint from MacPorts or conda is not stopped.
+            const weasyprintMissing = blind
+                ? (cliUsesNode(cli) ? !findWithoutNode(cli.baseArgs[0]).weasyprint : null)
+                : rest.some(d => d.id === 'weasyprint');
+            if (needsHomebrewFirst(process.platform, brewFound, weasyprintMissing)) {
                 output.appendLine(`\n[install skipped] ${HOMEBREW_MISSING_MESSAGE}`);
                 homebrewMissing = true;
                 return;

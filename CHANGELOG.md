@@ -10,6 +10,13 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [1.6.1] - 2026-12-01
 
+### Changed
+
+- **macOS `--setup` no longer falls back to pip without Homebrew.** A Mac with
+  Homebrew in a custom prefix, MacPorts or conda that relied on that pip path
+  now gets the install-Homebrew message; install WeasyPrint yourself there
+  (an existing WeasyPrint is found and left alone).
+
 ### Fixed
 
 - **The VS Code extension no longer needs Node.js installed.** It runs the CLI
@@ -17,8 +24,10 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Node and no Homebrew no longer stops at `spawn node ENOENT` with nothing it
   can install. The same runtime starts the MCP server. A `nodePath` you set
   still wins (its default is now empty), and VS Code older than 1.90 falls back
-  to `node` on PATH. draw.io, itself an Electron app, is started without the
-  variable.
+  to `node` on PATH, as does an editor whose binary does not run as Node.js
+  (checked once per session). draw.io and the app that opens a finished export
+  (`--open`) are started without the variable, so an Electron app among them
+  is not turned into Node.js.
 - **macOS setup without Homebrew says what to do.** `--setup` used to warn,
   try pip, and end at "Python 3 not found. Install it with: brew install
   python" on a Mac that has no brew; even with Python, pip cannot install the

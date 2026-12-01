@@ -32,6 +32,7 @@ import * as fs   from 'fs';
 import * as path from 'path';
 import * as os   from 'os';
 import { execFileSync, execFile } from 'child_process';
+import { nonNodeChildEnv } from './childenv';
 import { promisify } from 'util';
 import { log } from './logger';
 import { attrOf, setAttr, tagWithAttrValue } from './attributes';
@@ -136,19 +137,6 @@ export function isProbablyInstalled(bin: string): boolean {
     return isBareCommand || fs.existsSync(bin);
 }
 
-/**
- * The environment draw.io runs in: this process's, minus `ELECTRON_RUN_AS_NODE`.
- *
- * The VS Code extension runs this CLI on VS Code's own Electron binary with that
- * variable set, and children inherit it. draw.io is an Electron app too, and a
- * build that honours the variable would start as bare Node.js and fail to export.
- */
-export function drawioEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-    const rest = { ...env };
-    delete rest.ELECTRON_RUN_AS_NODE;
-    return rest;
-}
-
 /** @param force  Bypass the memoized result — used right after an install attempt. */
 export function findDrawioCli(force = false): string | null {
     if (!force && _cli !== undefined) return _cli;
@@ -163,7 +151,7 @@ export function findDrawioCli(force = false): string | null {
         try {
             // Still verified by running it: an existing path can be a broken or
             // partial install, and that must not be reported as available.
-            execFileSync(bin, ['--version'], { stdio: 'pipe', timeout: 5_000, env: drawioEnv() });
+            execFileSync(bin, ['--version'], { stdio: 'pipe', timeout: 5_000, env: nonNodeChildEnv() });
             log(`draw.io CLI: ${bin}`);
             _cli = bin;
             return bin;
@@ -214,7 +202,7 @@ export async function exportDrawioPage(
             args.push('--svg-theme', opts.theme);
         args.push(drawioPath);
 
-        await runDrawio(() => execFileAsync(cli, args, { timeout: 60_000, env: drawioEnv() }));
+        await runDrawio(() => execFileAsync(cli, args, { timeout: 60_000, env: nonNodeChildEnv() }));
 
         if (!fs.existsSync(tmpOut)) return null;
         return fs.readFileSync(tmpOut);

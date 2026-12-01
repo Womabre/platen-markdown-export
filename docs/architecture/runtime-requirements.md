@@ -25,7 +25,7 @@ Only for rendering `.drawio` diagram references. `findDrawioCli` (`drawio.ts`) l
 
 ## Node.js under the VS Code extension
 
-The extension runs the CLI on VS Code's own Electron binary with `ELECTRON_RUN_AS_NODE=1` (`nodeRuntime`, `vscode-extension/src/core.ts`), so no Node.js install is needed. A `nodePath` the user set wins, and a VS Code older than 1.90 (Node below `CLI_MIN_NODE`) falls back to `node` on PATH. The variable is inherited by everything the CLI starts, so draw.io, itself an Electron app, is launched with `drawioEnv()` (`drawio.ts`), which removes it.
+The extension runs the CLI on VS Code's own Electron binary with `ELECTRON_RUN_AS_NODE=1` (`nodeRuntime`, `vscode-extension/src/core.ts`), so no Node.js install is needed. A `nodePath` the user set wins, and a VS Code older than 1.90 (Node below `CLI_MIN_NODE`) falls back to `node` on PATH. The variable is inherited by everything the CLI starts, so every child that is not the CLI's own Node.js (draw.io, the default-app opener) is launched with `nonNodeChildEnv()` (`childenv.ts`), which removes it. The extension probes VS Code's binary once per session (`probeHostRuntime`) and falls back to `node` on PATH when it does not run as Node.js, as in an editor built with Electron's RunAsNode fuse off.
 
 ## Web fonts
 

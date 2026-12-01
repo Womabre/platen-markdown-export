@@ -32,6 +32,7 @@ import { documentLabels }           from './labels';
 import { startServer, exportPdf, colorEmojiRenderingSupported, allowedProtocolsSupported } from './weasyprint';
 import { startWatch }             from './watch';
 import { spawn } from 'child_process';
+import { nonNodeChildEnv } from './childenv';
 import { validate }                 from './validate';
 import { writeFileAtomic }          from './fsutil';
 import { summarizePdf }             from './pdfinfo';
@@ -388,7 +389,8 @@ export function openCommand(platform: NodeJS.Platform, filePath: string): [strin
 /** Hands a finished output — PDF or HTML — to the OS's default application. */
 function openFile(filePath: string): void {
     const [cmd, args] = openCommand(process.platform, filePath);
-    spawn(cmd, args, { detached: true, stdio: 'ignore' }).unref();
+    // The default app may be an Electron editor: keep it out of Node.js mode.
+    spawn(cmd, args, { detached: true, stdio: 'ignore', env: nonNodeChildEnv() }).unref();
 }
 
 interface ExportOptions {

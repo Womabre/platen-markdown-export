@@ -4,7 +4,8 @@ import * as os   from 'os';
 import * as path from 'path';
 import { drawioImgTag, srcOf, parseDrawioSrc, findDrawioImages,
          isProbablyInstalled, renderDrawioDiagrams,
-         windowsDrawioCandidates, parseDrawioDisplayIcons, drawioEnv } from '../drawio';
+         windowsDrawioCandidates, parseDrawioDisplayIcons } from '../drawio';
+import { nonNodeChildEnv } from '../childenv';
 import { warningCount, resetWarnings, setQuiet } from '../logger';
 
 describe('drawioImgTag', () => {
@@ -293,15 +294,15 @@ describe('parseDrawioDisplayIcons', () => {
     });
 });
 
-describe('drawioEnv', () => {
+describe('nonNodeChildEnv', () => {
     it("drops ELECTRON_RUN_AS_NODE, which the VS Code extension sets for this CLI, and keeps the rest", () => {
-        const env = drawioEnv({ ELECTRON_RUN_AS_NODE: '1', PATH: '/usr/bin', HOME: '/Users/test' });
+        const env = nonNodeChildEnv({ ELECTRON_RUN_AS_NODE: '1', PATH: '/usr/bin', HOME: '/Users/test' });
         assert.deepEqual(env, { PATH: '/usr/bin', HOME: '/Users/test' });
     });
 
     it('does not change the environment it was given', () => {
         const given = { ELECTRON_RUN_AS_NODE: '1' };
-        drawioEnv(given);
+        nonNodeChildEnv(given);
         assert.equal(given.ELECTRON_RUN_AS_NODE, '1');
     });
 });
