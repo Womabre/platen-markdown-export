@@ -13,6 +13,7 @@ import {
     findRemoteStylesheetLinks,
     buildIconStylesheet,
     clearCssImportCache,
+    readLocalStylesheet,
 } from '../stylesheets';
 import { CONFIG } from '../config';
 
@@ -495,5 +496,29 @@ describe('CSS import cache', () => {
         await buildIconStylesheet('Broken2', url('/broken-import.css'));
         assert.ok((hits.get('/gone.css') ?? 0) - before >= 2,
                   'the failed import must be attempted again, not served from a cached rejection');
+    });
+});
+
+describe('readLocalStylesheet — quiet', () => {
+    it('inlines the same, and logs nothing, for a second read', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'platen-quiet-'));
+        try {
+            fs.writeFileSync(path.join(dir, 'f.ttf'), 'not really a font');
+            fs.writeFileSync(path.join(dir, 'part.css'), 'p { color: red }');
+            fs.writeFileSync(path.join(dir, 'main.css'),
+                '@import url("part.css");\n@import url("missing.css");\n@font-face { font-family: F; src: url(f.ttf); }\n');
+            const lines: string[] = [];
+            const real = console.log, realError = console.error;
+            console.log = console.error = (...a: unknown[]) => { lines.push(a.map(String).join(' ')); };
+            let loud: string | null, quiet: string | null, loudLines: number;
+            try {
+                loud = readLocalStylesheet(path.join(dir, 'main.css'));
+                loudLines = lines.length;
+                quiet = readLocalStylesheet(path.join(dir, 'main.css'), { quiet: true });
+            } finally { console.log = real; console.error = realError; }
+            assert.equal(quiet, loud);
+            assert.ok(loudLines >= 2, `the normal read reports the inlined font and the missing import: ${lines.join(' | ')}`);
+            assert.equal(lines.length, loudLines, 'the quiet read added nothing');
+        } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     });
 });

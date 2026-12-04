@@ -632,6 +632,11 @@ function effectiveStyleName(style: string | StyleFrontmatter | null): string | n
     return style?.name ?? null;
 }
 
+/** The web-font stylesheet a named style imports (`fontImport`), if any. */
+export function styleFontImport(style: string | StyleFrontmatter | null): string | undefined {
+    return namedStyleConfig(style)?.fontImport;
+}
+
 /** The resolved StyleConfig for a named style, or null (custom/unknown styles). */
 function namedStyleConfig(style: string | StyleFrontmatter | null): StyleConfig | null {
     const name = effectiveStyleName(style);

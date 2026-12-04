@@ -458,17 +458,17 @@ export async function inlineRemoteStylesheets(htmlContent: string): Promise<stri
  * copy, so a diamond expands twice) because there the repeat is prose the author
  * meant to appear twice.
  */
-function resolveLocalImports(css: string, dir: string, seen: Set<string>, deps?: Set<string>): string {
+function resolveLocalImports(css: string, dir: string, seen: Set<string>, deps?: Set<string>, say: (m: string) => void = log): string {
     return css.replace(
         /@import\s+url\(['"]?(?!https?:\/\/)([^'")]+)['"]?\)\s*;/g,
         (_match: string, ref: string) => {
             const importPath = path.resolve(dir, ref);
             if (seen.has(importPath)) {
-                log(`Local @import already inlined, skipping repeat: ${importPath}`);
+                say(`Local @import already inlined, skipping repeat: ${importPath}`);
                 return '';
             }
             if (!fs.existsSync(importPath)) {
-                log(`WARNING: Local @import not found, skipping: ${importPath}`);
+                say(`WARNING: Local @import not found, skipping: ${importPath}`);
                 return '';
             }
             seen.add(importPath);
@@ -476,7 +476,7 @@ function resolveLocalImports(css: string, dir: string, seen: Set<string>, deps?:
             // read; --watch had only the top-level sheet.
             deps?.add(importPath);
             const content = fs.readFileSync(importPath, 'utf8');
-            return resolveLocalImports(content, path.dirname(importPath), seen, deps);
+            return resolveLocalImports(content, path.dirname(importPath), seen, deps, say);
         },
     );
 }
@@ -565,6 +565,11 @@ export interface LocalStylesheetOptions {
      * live preview has no document to scan ahead of time, so it keeps the link.
      */
     keepIconImports?: boolean;
+    /**
+     * Log nothing. For a second read of a stylesheet the pipeline reads (and
+     * reports on) anyway, such as the infographic font lookup's.
+     */
+    quiet?: boolean;
 }
 
 /**
@@ -576,9 +581,10 @@ export interface LocalStylesheetOptions {
  * from a second reader that could quietly disagree with it.
  */
 export function readLocalStylesheet(stylesheetPath: string, opts: LocalStylesheetOptions = {}): string | null {
-    const { forPrint = false, deps, keepIconImports = false } = opts;
+    const { forPrint = false, deps, keepIconImports = false, quiet = false } = opts;
+    const say = quiet ? (): void => {} : log;
     if (!fs.existsSync(stylesheetPath)) {
-        log(`WARNING: Stylesheet not found at ${stylesheetPath}`);
+        say(`WARNING: Stylesheet not found at ${stylesheetPath}`);
         return null;
     }
 
@@ -588,7 +594,7 @@ export function readLocalStylesheet(stylesheetPath: string, opts: LocalStyleshee
     // Resolve local @import references first (e.g. @import url("./fonts.css") or a
     // theme that extends another via @import url("../default/css/theme.css")) so
     // nested imports are inlined before the icon-import strip below sees them.
-    css = resolveLocalImports(css, cssDir, new Set([path.resolve(stylesheetPath)]), deps);
+    css = resolveLocalImports(css, cssDir, new Set([path.resolve(stylesheetPath)]), deps, say);
 
     // Strip icon-font @imports (Font Awesome, Phosphor) already handled by
     // buildIconStyles, so WeasyPrint doesn't make duplicate or failing fetches.
@@ -605,7 +611,7 @@ export function readLocalStylesheet(stylesheetPath: string, opts: LocalStyleshee
         (match: string, ref: string) => {
             const fontPath = path.resolve(cssDir, ref);
             if (!fs.existsSync(fontPath)) {
-                log(`WARNING: Font file not found, skipping inline: ${fontPath}`);
+                say(`WARNING: Font file not found, skipping inline: ${fontPath}`);
                 return match;
             }
             const ext  = path.extname(fontPath).toLowerCase().slice(1);
@@ -613,7 +619,7 @@ export function readLocalStylesheet(stylesheetPath: string, opts: LocalStyleshee
                        : ext === 'woff'  ? 'font/woff'
                        : ext === 'ttf'   ? 'font/ttf'
                        :                   'font/otf';
-            log(`Inlined font: ${path.basename(fontPath)}`);
+            say(`Inlined font: ${path.basename(fontPath)}`);
             return `url('data:${mime};base64,${fs.readFileSync(fontPath).toString('base64')}')`;
         },
     );

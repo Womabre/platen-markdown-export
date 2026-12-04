@@ -8,6 +8,35 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-04
+
+### Changed
+
+- **Infographic text is set in the theme's body font**, not Arial, so a
+  diagram matches the page it sits in. The font is the first family of the
+  theme's (or style's) `fontFamily.body` that has a readable file: an
+  `@font-face` the theme declares, its stylesheet's remote `@import`s and the
+  style's `fontImport` included, or an installed font found with `fc-match`.
+  The text is wrapped with that file's own character widths, line metrics and,
+  when it has one, bold face. A web font is embedded in each diagram (about
+  600 KB per diagram for a regular and a bold TrueType face), because a browser
+  shows an `<img>` SVG without the page's fonts; an installed font is
+  referenced by name and never embedded. The `hand-drawn` infographic theme
+  keeps its own bundled font. Without a readable font file the text stays in
+  Arial, as before. The export log names the font it chose.
+- An installed body font is referenced by name only, so a recipient without
+  it sees the HTML export's diagrams in a fallback font, against wrapping
+  measured for the installed one. The PDF is unaffected: WeasyPrint draws the
+  font into it.
+
+### Security
+
+- Font files are read with their unpacked size bounded: a WOFF or WOFF2 table
+  may unpack only to the size it declares, and to 64 MB at most in all, so a
+  small crafted font cannot exhaust memory. A character map whose declared
+  size overruns its table is refused when the font is read, so a malformed
+  font falls back to Arial instead of failing the diagram.
+
 ## [1.6.1] - 2026-12-01
 
 ### Changed

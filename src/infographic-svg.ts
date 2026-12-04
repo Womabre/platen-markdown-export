@@ -17,8 +17,9 @@
  *    processing instructions pointing at Ant Group's font CDN. This repo's
  *    diagram renderers do not reach the network, so they are removed.
  *  - **Alibaba PuHuiTi.** The font those stylesheets would have loaded. With them
- *    gone, text is set in {@link INFOGRAPHIC_FONT_STACK} — which is also the font
- *    the wrapping is measured in, so a line that fits is a line that fits.
+ *    gone, text is set in the document theme's body font when its file can be
+ *    read, else in {@link INFOGRAPHIC_FONT_STACK}. Either way the wrapping is
+ *    measured in the font that is drawn, so a line that fits is a line that fits.
  */
 
 import { attrOf, attrPattern } from './attributes';
@@ -51,6 +52,24 @@ const LIBRARY_WIDTH_FACTOR = 1.015;
 /** Width in px of `text` at `fontSize`, in Arial Regular. */
 export type MeasureText = (text: string, fontSize: number) => number;
 
+/**
+ * The font infographic text is laid out in: its widths, and where a line's
+ * baseline sits. A bare {@link MeasureText} means Arial, with Arial's own
+ * ascender and descender.
+ */
+export interface InfographicTextFont {
+    /** Regular-weight widths. */
+    measure: MeasureText;
+    /** Bold widths, when the font has a bold face of its own; otherwise regular × {@link BOLD_WIDTH_FACTOR}. */
+    measureBold?: MeasureText;
+    /** Ascender and descender as fractions of the em, positive. */
+    ascent: number;
+    descent: number;
+}
+
+const asTextFont = (font: MeasureText | InfographicTextFont): InfographicTextFont =>
+    typeof font === 'function' ? { measure: font, ascent: ASCENT, descent: DESCENT } : font;
+
 /** A line may overrun its box by this much before it wraps — browser rounding. */
 const FIT_TOLERANCE_PX = 0.5;
 
@@ -67,7 +86,8 @@ export function stripProcessingInstructions(svg: string): string {
 
 /**
  * Sets every `font-family` attribute to {@link INFOGRAPHIC_FONT_STACK}, or to
- * `family` ahead of it when the theme asked for a font this tool ships.
+ * `family` ahead of it: the font an infographic theme asked for that this tool
+ * ships, or the document theme's body font.
  *
  * The name is quoted: a CSS identifier may not start with a digit, and the one
  * font a built-in theme asks for is `851tegakizatsu`. Unquoted, the whole
@@ -75,8 +95,13 @@ export function stripProcessingInstructions(svg: string): string {
  * even to Arial.
  */
 export function normalizeFontFamily(svg: string, family?: string): string {
-    const stack = family ? `'${family}', ${INFOGRAPHIC_FONT_STACK}` : INFOGRAPHIC_FONT_STACK;
-    return svg.replace(attrPattern('font-family', 'gi'), literal(` font-family="${stack}"`));
+    const stack = family ? `${cssFamilyName(family)}, ${INFOGRAPHIC_FONT_STACK}` : INFOGRAPHIC_FONT_STACK;
+    return svg.replace(attrPattern('font-family', 'gi'), literal(` font-family="${escapeXml(stack)}"`));
+}
+
+/** A family name as a quoted CSS string: a theme's family may hold any character. */
+export function cssFamilyName(family: string): string {
+    return `'${family.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
 }
 
 /**
@@ -169,7 +194,8 @@ export function wrapText(text: string, maxWidth: number, width: (s: string) => n
 }
 
 /**
- * {@link wrapText} for bold text, given Arial Regular widths.
+ * {@link wrapText} for bold text, given regular widths and, when the font has a
+ * bold face of its own, bold widths (otherwise regular × {@link BOLD_WIDTH_FACTOR}).
  *
  * Many boxes are not fixed slots but were sized by the library around the text
  * they hold — measured, bold or not, at regular weight. A bold label in such a
@@ -181,12 +207,17 @@ export function wrapText(text: string, maxWidth: number, width: (s: string) => n
  * wrapped lines no longer fit from 41 to 19, and every one left is a fixed slot
  * holding more text than it was designed for.
  */
-export function wrapBoldText(text: string, maxWidth: number, regularWidth: (s: string) => number): string[] {
+export function wrapBoldText(
+    text: string,
+    maxWidth: number,
+    regularWidth: (s: string) => number,
+    boldWidth: (s: string) => number = s => regularWidth(s) * BOLD_WIDTH_FACTOR,
+): string[] {
     return text.split('\n').flatMap(paragraph => {
         const whole = paragraph.split(BREAKABLE_SPACE).filter(Boolean).join(' ');
         return regularWidth(whole) * LIBRARY_WIDTH_FACTOR <= maxWidth + FIT_TOLERANCE_PX
             ? [whole]
-            : wrapText(paragraph, maxWidth, s => regularWidth(s) * BOLD_WIDTH_FACTOR);
+            : wrapText(paragraph, maxWidth, boldWidth);
     });
 }
 
@@ -206,7 +237,8 @@ const round = (v: number): string => String(Number(v.toFixed(2)));
  * ancestor transforms. An empty span is dropped rather than left as an empty
  * element.
  */
-export function convertForeignObjects(svg: string, measure: MeasureText): string {
+export function convertForeignObjects(svg: string, textFont: MeasureText | InfographicTextFont): string {
+    const font = asTextFont(textFont);
     return svg.replace(/<foreignObject\b([^>]*)>([\s\S]*?)<\/foreignObject>/g, (_m, attrs: string, inner: string) => {
         const tag = `<foreignObject${attrs}>`;
         const num = (name: string): number => parseFloat(attrOf(tag, name) ?? '') || 0;
@@ -225,8 +257,10 @@ export function convertForeignObjects(svg: string, measure: MeasureText): string
                          : (parseFloat(lh) > 0 ? parseFloat(lh) * fontSize : 1.2 * fontSize);
         const { weight, bold } = normalizeFontWeight(style['font-weight']);
 
-        const regular = (s: string): number => measure(s, fontSize);
-        const lines = bold ? wrapBoldText(text, w, regular) : wrapText(text, w, regular);
+        const regular = (s: string): number => font.measure(s, fontSize);
+        const measureBold = font.measureBold;
+        const boldWidth = measureBold ? (s: string): number => measureBold(s, fontSize) : undefined;
+        const lines = bold ? wrapBoldText(text, w, regular, boldWidth) : wrapText(text, w, regular);
 
         const horizontal = style['text-align'] ?? style['justify-content'] ?? 'left';
         const anchor = /center/.test(horizontal)            ? 'middle'
@@ -239,7 +273,7 @@ export function convertForeignObjects(svg: string, measure: MeasureText): string
         const top = /center/.test(vertical) ? y + (h - blockH) / 2
                   : /end/.test(vertical)    ? y + h - blockH
                   : y;
-        const firstBaseline = top + (lineHeight - (ASCENT + DESCENT) * fontSize) / 2 + ASCENT * fontSize;
+        const firstBaseline = top + (lineHeight - (font.ascent + font.descent) * fontSize) / 2 + font.ascent * fontSize;
 
         const tspans = lines.map((line, i) =>
             `<tspan x="${round(ax)}" y="${round(firstBaseline + i * lineHeight)}">${escapeXml(line)}</tspan>`).join('');
@@ -250,22 +284,29 @@ export function convertForeignObjects(svg: string, measure: MeasureText): string
     });
 }
 
-/** A font the theme asked for and this tool ships: see infographic-fonts.ts. */
+/**
+ * The font the text is set in, when it is not Arial: one an infographic theme
+ * asked for and this tool ships (infographic-fonts.ts), or the document theme's
+ * body font (infographic-theme-font.ts).
+ */
 export interface EmbeddedFont {
     /** Family name, quoted first in every `font-family` the output carries. */
     family: string;
-    /** The `@font-face` rule that carries it, as a data URI. */
+    /**
+     * The `@font-face` rules that carry it, as data URIs. Empty for an installed
+     * font that is referenced by name and not embedded.
+     */
     faceCss: string;
 }
 
 /**
  * Every transformation above, in the order they have to run.
  *
- * With a `font`, its face is embedded and its family leads the stack; `measure`
- * is then expected to measure in that font, so the wrapping still matches what
- * is drawn.
+ * With a `font`, its faces are embedded and its family leads the stack;
+ * `textFont` is then expected to measure in that font, so the wrapping still
+ * matches what is drawn.
  */
-export function postProcessInfographicSvg(raw: string, measure: MeasureText, font?: EmbeddedFont): string {
-    const svg = normalizeFontFamily(convertForeignObjects(stripProcessingInstructions(raw), measure), font?.family);
-    return font ? injectStyle(svg, font.faceCss) : svg;
+export function postProcessInfographicSvg(raw: string, textFont: MeasureText | InfographicTextFont, font?: EmbeddedFont): string {
+    const svg = normalizeFontFamily(convertForeignObjects(stripProcessingInstructions(raw), textFont), font?.family);
+    return font?.faceCss ? injectStyle(svg, font.faceCss) : svg;
 }

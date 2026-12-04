@@ -16,13 +16,16 @@
  * its text to a third party.
  */
 
+import * as fs from 'fs';
 import * as path from 'path';
+import { execFile } from 'child_process';
 import { Worker } from 'worker_threads';
 import { log, logNotice } from './logger';
 import { escHtml } from './frontmatter';
 import { stripSvgEmoji } from './mermaid';
-import { fetchRemote } from './fetch';
+import { fetchRemote, fetchRemoteText } from './fetch';
 import { decideIconRequest, iconSearchBody, type IconRequestDecision } from './infographic-icons';
+import { resolveInfographicFont, type InfographicFont, type InfographicFontFace, type ThemeFontIo, type ThemeFontSources } from './infographic-theme-font';
 import { CONFIG, type InfographicIconProvider } from './config';
 import type { FromWorker, ToWorker } from './infographic-worker';
 
@@ -193,6 +196,8 @@ const WORKER_FILE = path.join(__dirname, 'infographic-worker.js');
  */
 class WorkerSession {
     private worker: Worker | null = null;
+    /** The worker that already holds the font: it is sent once per worker, not with every diagram. */
+    private fontHolder: Worker | null = null;
     private nextId = 0;
     private pending: { id: number; resolve: (svg: string) => void; reject: (e: Error) => void; timer: NodeJS.Timeout } | null = null;
 
@@ -200,6 +205,7 @@ class WorkerSession {
         private readonly provider: InfographicIconProvider,
         private readonly accounting: IconAccounting,
         private readonly timeoutMs: number,
+        private readonly font: InfographicFont | null = null,
     ) {}
 
     render(source: string): Promise<string> {
@@ -211,7 +217,9 @@ class WorkerSession {
                 void this.discard();
             }, this.timeoutMs);
             this.pending = { id, resolve, reject, timer };
-            worker.postMessage({ type: 'render', id, source } satisfies ToWorker);
+            const sendFont = this.fontHolder !== worker;
+            this.fontHolder = worker;
+            worker.postMessage({ type: 'render', id, source, ...(sendFont ? { font: this.font } : {}) } satisfies ToWorker);
         });
     }
 
@@ -269,6 +277,11 @@ export interface InfographicRenderOptions {
     iconProvider?: InfographicIconProvider;
     /** Per-diagram limit, after which the worker is replaced. Default 30 s. */
     timeoutMs?: number;
+    /**
+     * The document theme's body font, asked for only when the document has an
+     * infographic. Absent, or resolving to null: Arial.
+     */
+    font?: () => Promise<InfographicFont | null>;
 }
 
 /** The line that tells the user their document text left the machine, and where. */
@@ -289,8 +302,9 @@ export async function renderInfographicDiagrams(html: string, opts: InfographicR
     const provider = opts.iconProvider ?? CONFIG.infographicIcons;
     log(`Rendering ${matches.length} infographic(s) (icons: ${provider})...`);
 
+    const font = opts.font ? await opts.font() : null;
     const accounting: IconAccounting = { weavefox: 0, unresolved: new Set() };
-    const session = new WorkerSession(provider, accounting, opts.timeoutMs ?? 30_000);
+    const session = new WorkerSession(provider, accounting, opts.timeoutMs ?? 30_000, font);
     const replacements: InfographicReplacement[] = [];
     try {
         for (const [i, match] of matches.entries()) {
@@ -324,4 +338,92 @@ export async function renderInfographicDiagrams(html: string, opts: InfographicR
     }
 
     return applyInfographicReplacements(html, replacements);
+}
+
+// ── The theme's body font ─────────────────────────────────────────────────────
+
+/** A `data:` URL's bytes. */
+export function dataUrlBytes(url: string): Uint8Array {
+    const m = /^data:([^,]*),(.*)$/s.exec(url);
+    if (!m) throw new Error('malformed data: URL');
+    return /;base64$/i.test(m[1])
+        ? new Uint8Array(Buffer.from(m[2], 'base64'))
+        : new Uint8Array(Buffer.from(decodeURIComponent(m[2]), 'latin1'));
+}
+
+/**
+ * The installed file fontconfig has for exactly `family`, or null.
+ *
+ * fontconfig always answers with *some* font, so its answer counts only when
+ * the requested family is among the names it reports. A bold request counts
+ * only when the face it found is semibold (180) or heavier.
+ */
+export function parseFcMatch(output: string, family: string, bold: boolean): { file: string; index: number } | null {
+    const [names = '', file = '', index = '0', weight = '0'] = output.trim().split('\t');
+    const want = family.toLowerCase();
+    if (!names.split(',').some(n => n.trim().toLowerCase() === want)) return null;
+    if (!file) return null;
+    if (bold && !(parseFloat(weight) >= 180)) return null;
+    // A variable font's named instance is reported as `instance << 16 | face`;
+    // its file's widths are the default instance's, so a bold instance is no
+    // bold face, and a regular one is read as its face.
+    const raw = parseInt(index, 10) || 0;
+    if (bold && raw > 0xffff) return null;
+    return { file, index: raw & 0xffff };
+}
+
+/** Installed font files read during one resolution, by path: a collection asked for twice (regular, bold) is read and held once. */
+const installedFiles = new Map<string, Promise<Uint8Array | null>>();
+
+const readInstalled = (file: string): Promise<Uint8Array | null> => {
+    let read = installedFiles.get(file);
+    if (!read) {
+        read = fs.promises.readFile(file).then(b => new Uint8Array(b.buffer, b.byteOffset, b.length), () => null);
+        installedFiles.set(file, read);
+    }
+    return read;
+};
+
+/** fontconfig's lookup, through execFile; null when fontconfig is not installed or finds nothing. */
+function installedFont(family: string, bold: boolean): Promise<InfographicFontFace | null> {
+    // fontconfig pattern syntax escapes these with a backslash.
+    const pattern = `${family.replace(/[\\\-:,=]/g, '\\$&')}:weight=${bold ? 200 : 80}`;
+    return new Promise(resolve => {
+        execFile('fc-match', ['--format=%{family}\t%{file}\t%{index}\t%{weight}', pattern], { timeout: 5_000 }, (err, stdout) => {
+            const match = err ? null : parseFcMatch(String(stdout), family, bold);
+            if (!match) return resolve(null);
+            void readInstalled(match.file).then(bytes => resolve(bytes ? { bytes, index: match.index } : null));
+        });
+    });
+}
+
+/** The export's I/O for {@link resolveInfographicFont}: the guarded fetcher, fontconfig, and the log. */
+export const themeFontIo: ThemeFontIo = {
+    fetchText: url => fetchRemoteText(url),
+    fetchBytes: async url => {
+        if (url.startsWith('data:')) return dataUrlBytes(url);
+        if (/^https?:\/\//i.test(url)) return new Uint8Array((await fetchRemote(url)).buffer);
+        throw new Error(`not a remote or data: URL: ${url}`);
+    },
+    installedFont,
+    note: message => log(`  infographic font: ${message}`),
+};
+
+/**
+ * Resolves the theme's body font for infographic text and says which it is.
+ * Never throws: whatever goes wrong, the text stays in Arial.
+ */
+export async function themeInfographicFont(sources: ThemeFontSources, io: ThemeFontIo = themeFontIo): Promise<InfographicFont | null> {
+    try {
+        const font = await resolveInfographicFont(sources, io);
+        if (font) log(`Infographic text font: ${font.family} (${font.embed ? 'web font, embedded' : 'installed, referenced by name'}${font.bold ? '' : ', bold synthesised'})`);
+        else      log(`Infographic text font: Arial (no readable font file for ${sources.fontStack})`);
+        return font;
+    } catch (err: unknown) {
+        log(`Infographic text font: Arial (${err instanceof Error ? err.message : String(err)})`);
+        return null;
+    } finally {
+        // The font keeps the bytes it uses; the rest go, and a --watch rerun reads afresh.
+        installedFiles.clear();
+    }
 }

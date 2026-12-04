@@ -17,14 +17,15 @@ import { convertMarkdownToHtml } from './markdown';
 import { openSourceDocument, type SourceDocument } from './source-writeback';
 import { inlineImages, injectLogoElements, checkLocalImages, type PageGeometry } from './images';
 import { buildCoverPage, buildHtmlBanner, HTML_BANNER_CSS, buildStyleOverrideCss, resolveStyleMainColor, validateDocumentColors } from './cover';
-import { setActiveTheme, applyStyleOverrides, applyLogoOverride, setThemeRoots } from './theme';
+import { setActiveTheme, applyStyleOverrides, applyLogoOverride, setThemeRoots, getActiveTheme, styleFontImport } from './theme';
 import { buildCopyButtonCss, buildCopyButtonScript, copyAccentColor, documentWantsCopyButtons } from './copy-buttons';
 import { buildPageCss, buildPageMetricsCss, buildPageRefCss, buildFallbackFontStyles, buildHljsStyleBlock, buildThemeVarsCss, HTML_BODY_CSS, buildHtmlDarkModeCss } from './css';
-import { buildIconStyles, inlineRemoteStylesheets, inlineLocalStylesheet, clearCssImportCache } from './stylesheets';
+import { buildIconStyles, inlineRemoteStylesheets, inlineLocalStylesheet, readLocalStylesheet, clearCssImportCache } from './stylesheets';
 import { injectTocWrapper, rebuildToc, inlineAlertIconColors, inlineAdmonitionIconColors, inlineHexColorCode, replaceTaskListInputs, wrapEmoji, numberHeadings, buildCaptionIndex, injectCaptionIndexes, buildWatermark, buildClassificationHeader, injectPageChrome, addBodyClasses, injectDocumentMetadata, injectCodeFontDefaults, TASK_LIST_CSS, HEADING_ICON_CSS, EMOJI_CSS, TABLE_FIT_CSS } from './html';
 import { renderMermaidDiagrams, MERMAID_CSS, hasMermaidPlaceholders, mermaidUnavailableReason } from './mermaid';
 import { renderGraphvizDiagrams, GRAPHVIZ_CSS, hasGraphvizPlaceholders } from './graphviz';
-import { renderInfographicDiagrams, INFOGRAPHIC_CSS, hasInfographicPlaceholders } from './infographic';
+import { renderInfographicDiagrams, INFOGRAPHIC_CSS, hasInfographicPlaceholders, themeInfographicFont } from './infographic';
+import type { InfographicFont } from './infographic-theme-font';
 import type { InfographicIconProvider } from './config';
 import { renderDrawioDiagrams } from './drawio';
 import { applyCaptions, markDenseTables } from './markdown-extras';
@@ -74,6 +75,8 @@ export interface DiagramOptions {
     stripDiagramEmoji?: boolean;
     /** Where ```infographic icons come from. Default: CONFIG.infographicIcons. */
     infographicIcons?: InfographicIconProvider;
+    /** The theme's body font for infographic text, asked for only when there is an infographic. Absent: Arial. */
+    infographicFont?: () => Promise<InfographicFont | null>;
     /** Document language (`Lang`), for the caption labels. Default: English. */
     lang?: string;
 }
@@ -103,6 +106,7 @@ export async function renderDiagramsAndImages(
     htmlContent = await renderInfographicDiagrams(htmlContent, {
         stripEmoji: stripDiagramEmoji,
         iconProvider: opts.infographicIcons,
+        font: opts.infographicFont,
     });
 
     // Table/Figure captions run here, not inside markdown.ts's render step: a
@@ -858,7 +862,22 @@ export async function executeExport(o: ExecuteOptions): Promise<ExportResult> {
         htmlFile,
         { pageSize: fm.pageSize, margins: fm.margins, orientation: fm.orientation },
         dependencies,
-        { stripDiagramEmoji, infographicIcons: plan.infographicIcons, lang: fm.lang },
+        {
+            stripDiagramEmoji, infographicIcons: plan.infographicIcons, lang: fm.lang,
+            // The theme and its style are already applied: this is the body font
+            // the page is set in. A local stylesheet is read here only for its
+            // @font-face rules and @imports; the pipelines inline it themselves.
+            infographicFont: () => {
+                const theme = getActiveTheme();
+                return themeInfographicFont({
+                    fontStack: theme.fontBody,
+                    // Quiet: the pipeline reads this stylesheet too, and reports on it.
+                    stylesheetCss: () => stylesheetPath ? readLocalStylesheet(stylesheetPath, { quiet: true }) : null,
+                    fonts: theme.fallbackFonts,
+                    fontImport: styleFontImport(style),
+                });
+            },
+        },
     );
 
     // ── HTML export (no WeasyPrint) ───────────────────────────────────────────

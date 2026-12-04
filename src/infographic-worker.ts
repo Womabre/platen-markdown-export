@@ -16,14 +16,16 @@
  */
 
 import { parentPort } from 'worker_threads';
-import { postProcessInfographicSvg, type MeasureText, type EmbeddedFont } from './infographic-svg';
+import { postProcessInfographicSvg, type MeasureText, type EmbeddedFont, type InfographicTextFont } from './infographic-svg';
 import { bundledFontFor, fontFaceCss } from './infographic-fonts';
+import { infographicFontFaceCss, infographicTextFont, setsBoldText, type InfographicFont } from './infographic-theme-font';
 import { attrValues } from './attributes';
 import { closestMatch } from './strings';
 
 /** Messages the main thread sends. */
 export type ToWorker =
-    | { type: 'render'; id: number; source: string }
+    /** `font` comes with a worker's first render only; absent, the one it holds is used. */
+    | { type: 'render'; id: number; source: string; font?: InfographicFont | null }
     | { type: 'fetch-result'; fetchId: number; status: number; contentType: string; body: Uint8Array };
 
 /** Messages this thread sends. */
@@ -110,7 +112,29 @@ const ready = (async () => {
             throw new Error(`unknown template "${template}"${guess ? ` — did you mean "${guess}"?` : ''}`);
         }
     };
-    return { renderToString, measure, validate, embedFont };
+    /**
+     * The document theme's body font, for a diagram whose infographic theme
+     * named no font this tool ships. The main thread sends it with this worker's
+     * first render; its metrics are parsed once, on first use.
+     */
+    let themeFont: { font: InfographicFont; text: InfographicTextFont | null } | null = null;
+    const holdThemeFont = (font: InfographicFont | null | undefined): void => {
+        if (font !== undefined) themeFont = font ? { font, text: null } : null;
+    };
+    const useThemeFont = (rawSvg: string): { font: EmbeddedFont; text: InfographicTextFont } | null => {
+        if (!themeFont) return null;
+        try {
+            themeFont.text ??= infographicTextFont(themeFont.font);
+        } catch {
+            // The main thread parsed this font before sending it, so this is
+            // unexpected; Arial, as for a document with no readable body font.
+            themeFont = null;
+            return null;
+        }
+        const { font, text } = themeFont;
+        return { font: { family: font.family, faceCss: infographicFontFaceCss(font, setsBoldText(rawSvg)) }, text };
+    };
+    return { renderToString, measure, validate, embedFont, holdThemeFont, useThemeFont };
 })();
 
 port.on('message', async (msg: ToWorker) => {
@@ -120,11 +144,23 @@ port.on('message', async (msg: ToWorker) => {
         return;
     }
     try {
-        const { renderToString, measure, validate, embedFont } = await ready;
+        const { renderToString, measure, validate, embedFont, holdThemeFont, useThemeFont } = await ready;
+        holdThemeFont(msg.font);
         validate(msg.source);
         const raw = await renderToString(msg.source);
+        // A font the infographic theme asked for and this tool ships (hand-drawn)
+        // wins: that font is the theme's look. Otherwise the document's body font,
+        // when it could be read; otherwise Arial.
         const themed = await embedFont(raw);
-        const svg = postProcessInfographicSvg(raw, themed?.measure ?? measure, themed?.font);
+        const body = themed ? null : useThemeFont(raw);
+        let svg: string;
+        if (themed) svg = postProcessInfographicSvg(raw, themed.measure, themed.font);
+        else if (body) {
+            // Laying out in the body font must never cost the diagram: on any
+            // failure it is laid out in Arial instead.
+            try { svg = postProcessInfographicSvg(raw, body.text, body.font); }
+            catch { svg = postProcessInfographicSvg(raw, measure); }
+        } else svg = postProcessInfographicSvg(raw, measure);
         port.postMessage({ type: 'rendered', id: msg.id, ok: true, svg } satisfies FromWorker);
     } catch (err: unknown) {
         port.postMessage({ type: 'rendered', id: msg.id, ok: false, error: err instanceof Error ? err.message : String(err) } satisfies FromWorker);

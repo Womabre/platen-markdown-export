@@ -4,7 +4,7 @@ import {
     INFOGRAPHIC_FONT_STACK, BOLD_WIDTH_FACTOR,
     stripProcessingInstructions, normalizeFontFamily, parseInlineStyle, decodeEntities,
     normalizeFontWeight, wrapText, wrapBoldText, convertForeignObjects, postProcessInfographicSvg, injectStyle,
-    type MeasureText,
+    cssFamilyName, type MeasureText, type InfographicTextFont,
 } from '../infographic-svg';
 
 /** One px per character: line breaks become easy to reason about. */
@@ -180,6 +180,13 @@ describe('wrapBoldText', () => {
     it('collapses whitespace in a line it keeps whole, as wrapText does', () => {
         assert.deepEqual(wrapBoldText('  a   b ', 100, len), ['a b']);
     });
+
+    it('wraps at the bold face\'s own widths when the font has one', () => {
+        const tenChars = (s: string): number => s.length * 10;
+        // At regular × 1.08, "aaaa bbbb" (97.2 px) would not fit 95; at a bold face
+        // as wide as regular it does.
+        assert.deepEqual(wrapBoldText('aaaa bbbb cccc', 95, tenChars, tenChars), ['aaaa bbbb', 'cccc']);
+    });
 });
 
 describe('convertForeignObjects', () => {
@@ -315,6 +322,44 @@ describe('a theme font this tool ships', () => {
         const out = postProcessInfographicSvg(raw, halfEm);
         assert.ok(!out.includes('@font-face'), 'no face is embedded');
         assert.match(out, /font-family="Arial, Helvetica, 'Liberation Sans', sans-serif"/);
+    });
+});
+
+describe('the document theme\'s body font', () => {
+    const raw = '<svg font-family="Alibaba PuHuiTi"><g>'
+              + fo('x="0" y="0" width="100" height="40"', 'font-size:20px;line-height:40px', 'Label')
+              + fo('x="0" y="40" width="65" height="80"', 'font-size:10px;line-height:20px;font-weight:bold', 'aaaa bbbb cccc')
+              + '</g></svg>';
+    const textFont: InfographicTextFont = {
+        measure: (t, size) => t.length * size * 0.5,
+        measureBold: (t, size) => t.length * size * 0.6,
+        ascent: 1, descent: 0.25,
+    };
+
+    it('places baselines with the font\'s own ascender and descender', () => {
+        // top + (40 − 1.25·20)/2 + 1·20 = 27.5, where Arial's metrics give 26.93.
+        const out = convertForeignObjects(fo('x="0" y="0" width="100" height="40"', 'font-size:20px;line-height:40px', 'Hi'), textFont);
+        assert.equal(tspans(out)[0].y, '27.5');
+    });
+
+    it('wraps bold text at the bold face\'s widths', () => {
+        // 6 px per bold character: "aaaa bbbb" is 54 px, inside 65; at regular × 1.08 it is 48.6.
+        const out = convertForeignObjects(raw, textFont);
+        assert.deepEqual(tspans(out).slice(1).map(t => t.text), ['aaaa bbbb', 'cccc']);
+        const narrow = convertForeignObjects(raw.replace('width="65"', 'width="50"'), textFont);
+        assert.deepEqual(tspans(narrow).slice(1).map(t => t.text), ['aaaa', 'bbbb', 'cccc']);
+    });
+
+    it('leads the stack by name and embeds nothing when it is an installed font', () => {
+        const out = postProcessInfographicSvg(raw, textFont, { family: 'Helvetica Neue', faceCss: '' });
+        assert.match(out, /font-family="'Helvetica Neue', Arial, Helvetica, 'Liberation Sans', sans-serif"/);
+        assert.ok(!out.includes('<style>'), 'no empty style block');
+    });
+
+    it('escapes a family name that would break the CSS string or the attribute', () => {
+        assert.equal(cssFamilyName(`O'Brien \\ Sans`), `'O\\'Brien \\\\ Sans'`);
+        const out = normalizeFontFamily('<g font-family="x">', 'A "quoted" & odd');
+        assert.equal(out, `<g font-family="'A &quot;quoted&quot; &amp; odd', ${INFOGRAPHIC_FONT_STACK}">`);
     });
 });
 

@@ -7,6 +7,7 @@ import {
 } from '../infographic';
 import type { FetchResult } from '../types';
 import { warningCount, resetWarnings, setQuiet } from '../logger';
+import { sfnt } from './font-fixture';
 
 /** Captures console output for the duration of each test in the enclosing describe. */
 function captureConsole(): { out: string[]; err: string[] } {
@@ -293,6 +294,38 @@ describe('renderInfographicDiagrams', () => {
         assert.match(svg, /@font-face\{font-family:"851tegakizatsu";src:url\(data:font\/woff2;base64,/);
         assert.match(svg, /font-family="'851tegakizatsu', Arial/);
         assert.ok(!/font-family="851tegakizatsu"/.test(svg), 'unquoted, the declaration is invalid CSS');
+    });
+
+    it('sets the text in the document theme\'s body font, embedded, when one is given', async () => {
+        const bytes = new Uint8Array(sfnt({ widths: { A: 600, l: 300, p: 550, h: 550, a: 500 } }));
+        const font = { family: 'Brand Sans', embed: true, regular: { bytes, index: 0 } };
+        const svg = decodeImg(await renderInfographicDiagrams(infographicPlaceholder(grid), { ...none, font: async () => font }));
+        assert.match(svg, /@font-face\{font-family:"Brand Sans";src:url\(data:font\/ttf;base64,/);
+        assert.match(svg, /font-family="'Brand Sans', Arial, Helvetica/);
+    });
+
+    it('gives every diagram the body font, though each worker is sent it only once', async () => {
+        const bytes = new Uint8Array(sfnt({ widths: { A: 600, l: 300, p: 550, h: 550, a: 500 } }));
+        const font = { family: 'Brand Sans', embed: true, regular: { bytes, index: 0 } };
+        const html = [1, 2, 3].map(() => infographicPlaceholder(grid)).join('\n');
+        const out = await renderInfographicDiagrams(html, { ...none, font: async () => font });
+        const svgs = [...out.matchAll(/src="data:image\/svg\+xml;base64,([^"]+)"/g)].map(m => Buffer.from(m[1], 'base64').toString('utf8'));
+        assert.equal(svgs.length, 3);
+        for (const svg of svgs) assert.match(svg, /@font-face\{font-family:"Brand Sans"/);
+    });
+
+    it('keeps the hand-drawn theme\'s own font even when the document has a body font', async () => {
+        const bytes = new Uint8Array(sfnt({ widths: { A: 600 } }));
+        const font = { family: 'Brand Sans', embed: true, regular: { bytes, index: 0 } };
+        const svg = decodeImg(await renderInfographicDiagrams(infographicPlaceholder(`${grid}\ntheme hand-drawn`), { ...none, font: async () => font }));
+        assert.match(svg, /font-family="'851tegakizatsu', Arial/);
+        assert.ok(!svg.includes('Brand Sans'));
+    });
+
+    it('asks for the body font only when the document has an infographic', async () => {
+        let asked = 0;
+        await renderInfographicDiagrams('<p>none</p>', { ...none, font: async () => { asked++; return null; } });
+        assert.equal(asked, 0);
     });
 
     it('leaves a diagram with no theme font in Arial, carrying no font at all', async () => {
