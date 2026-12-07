@@ -8,6 +8,14 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-07
+
+### Security
+
+- cross-spawn 7.1.2 (through @modelcontextprotocol/sdk), closing three
+  critical Windows command-injection advisories (GHSA-ghv9-86vm-4v8m,
+  GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f).
+
 ## [0.2.0] - 2026-11-30
 
 ### Added

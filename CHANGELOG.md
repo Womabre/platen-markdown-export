@@ -8,6 +8,22 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.6.2] - 2026-12-07
+
+### Changed
+
+- Dependencies updated: mermaid 12.4.1, @hpcc-js/wasm-graphviz 1.32.0,
+  sharp 0.35.6, the optional playwright 1.65.2, and the lint and type
+  tooling (eslint 10.16.0, typescript-eslint 8.74.0, @types/node 26.6.11).
+
+### Security
+
+- mermaid 12.4.1 brings dompurify 3.5.1, closing two high-severity
+  `SAFE_FOR_TEMPLATES` bypasses (GHSA-qm7q-q8h9-jg8q, GHSA-hrxw-jjj6-2g2j).
+- The VS Code extension ships MCP server 0.2.1, whose cross-spawn 7.1.2 closes
+  three critical Windows command-injection advisories (GHSA-ghv9-86vm-4v8m,
+  GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f).
+
 ## [1.6.1] - 2026-12-01
 
 ### Changed
