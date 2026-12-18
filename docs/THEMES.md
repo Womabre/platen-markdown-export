@@ -135,6 +135,15 @@ relative to the theme directory):
   changes by default. A bare colour literal there makes the theme silently ignore
   the frontmatter key, so a test walks every built-in theme and fails the build if
   one drifts.
+- **Cover in the live preview — `css/cover.preview.css`** (optional) — the VS
+  Code preview shows the cover through Chromium, which sometimes lays out the
+  same cover CSS differently from WeasyPrint: a flex item honouring a cap
+  WeasyPrint stretches past, an empty positioned span WeasyPrint skips. A file
+  of that name beside `cover.css` is appended to the cover in the preview only,
+  so the preview can show what the PDF shows; the PDF never reads it. Write each
+  rule with a comment naming the difference it corrects. `modern`, `solarized`
+  and `uncover` carry one. Full-bleed photos painted on `@page cover` need
+  nothing here: the preview paints them on the element itself.
 - **Cover gradient direction** — element-based covers can layer
   `var(--cover-overlay), var(--cover-photo)` and set `--cover-overlay-angle`
   on `.cover-page` to rotate the standard colour gradient. It defaults to

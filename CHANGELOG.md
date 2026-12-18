@@ -8,6 +8,37 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-18
+
+### Added
+
+- **The cover in the VS Code preview.** A document whose `Mode` includes `pdf`
+  shows its cover at the top of the built-in Markdown preview, as the PDF will
+  show it, built from the editor's unsaved text by the same code the export
+  uses. It rebuilds as you edit the frontmatter or any file the cover reads,
+  scales to the pane's width (never past its paper size), keeps the previous
+  cover on screen while a newer one builds, and shows a one-line box with the
+  reason when it cannot be built. The preview's body now uses the theme and
+  style the cover resolved, project defaults included. Decision record:
+  `docs/adr/0001-cover-in-the-live-preview.md`.
+- Extension settings `platenMarkdownExport.preview.cover` (default on) and
+  `platenMarkdownExport.preview.coverRemoteImages` (default on).
+- CLI `--preview-cover`: prints a document's cover for a live preview as JSON,
+  reading the text on stdin and writing nothing. `--no-remote-images` gives
+  each remote image a placeholder instead.
+- Remote cover images for the preview are fetched over HTTPS only, within 5 s
+  and 10 MB, kept only if they decode as an image (rasters re-encoded, SVG
+  passed through), and never written to disk.
+- Themes may carry `css/cover.preview.css`, applied to the preview's cover only,
+  for where Chromium and WeasyPrint lay out the same cover CSS differently.
+  `modern`, `solarized` and `uncover` ship one.
+
+### Changed
+
+- The preview kit's `preview-plugin.js` exports `PREVIEW_BODY_OPEN` and
+  `PREVIEW_BODY_CLOSE`, and `selectPreview` accepts the exporter's `resolved`
+  theme and style.
+
 ## [1.6.2] - 2026-12-07
 
 ### Changed

@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -912,4 +913,102 @@ export function mcpServerEnv(opts: {
         out.EXPORT_THEME_PATH = [...folders, ...(existing ? [existing] : [])].join(opts.delimiter ?? path.delimiter);
     }
     return out;
+}
+
+// ── The cover in the preview ──────────────────────────────────────────────────
+
+/** What a preview cover is built from, besides the files it reads. */
+export interface CoverInputs {
+    /** The document's text, as the editor holds it. */
+    text: string;
+    /** The `theme` setting, passed as `--theme`. */
+    forcedTheme: string | null;
+    /** `EXPORT_THEME`, which the CLI reads from its environment. */
+    envTheme: string | null;
+    themePaths: readonly string[];
+    /** `preview.coverRemoteImages`. */
+    remoteImages: boolean;
+}
+
+/**
+ * Whether a document is worth asking the CLI for a cover: it has frontmatter
+ * that speaks to this tool, the same test the preview plugin themes by. A
+ * README open beside it starts no process.
+ */
+export function wantsCoverBuild(text: string): boolean {
+    const block = frontmatterBlock(text);
+    return block !== null && /^(?:mode|theme|style)[ \t]*:/im.test(block);
+}
+
+/**
+ * The cover's cache key: it changes when a rebuild could give a different cover.
+ * Only the frontmatter counts from the text, so typing in the body never
+ * rebuilds. The files the cover read are not in it: a file watcher drops the
+ * entry when one changes.
+ */
+export function coverKey(inputs: CoverInputs): string {
+    return createHash('sha256').update(JSON.stringify([
+        frontmatterBlock(inputs.text) ?? '', inputs.forcedTheme ?? '', inputs.envTheme ?? '',
+        [...inputs.themePaths], inputs.remoteImages,
+    ])).digest('hex').slice(0, 16);
+}
+
+/** The CLI arguments for one cover; the text goes to its stdin. */
+export function previewCoverArgs(baseArgs: readonly string[], inputs: Omit<CoverInputs, 'text' | 'envTheme'>, file: string): string[] {
+    const theme = (inputs.forcedTheme ?? '').trim();
+    return [
+        ...baseArgs, ...themePathArgs(inputs.themePaths),
+        ...(theme ? ['--theme', theme] : []),
+        '--preview-cover', ...(inputs.remoteImages ? [] : ['--no-remote-images']),
+        file,
+    ];
+}
+
+/** A cover as `--preview-cover` returned it. */
+export interface BuiltCover {
+    theme: string;
+    style: string | null;
+    html: string | null;
+    css: string;
+    deps: string[];
+}
+
+/** The `--preview-cover` output schema this extension reads. */
+export const PREVIEW_COVER_SCHEMA = 1;
+
+export type CoverOutcome =
+    | { ok: true; cover: BuiltCover }
+    /** `unsupported`: a CLI from before `--preview-cover`, which is no error worth a box. */
+    | { ok: false; reason: string; unsupported: boolean };
+
+/**
+ * Reads the CLI's answer. A failure carries the CLI's own first line of reason,
+ * for the preview's one-line box; the caller logs the rest.
+ */
+export function parseCoverOutput(code: number | null, stdout: string, stderr: string): CoverOutcome {
+    if (code === 0) {
+        try {
+            const json = JSON.parse(stdout) as Partial<BuiltCover> & { schema?: unknown };
+            if (json.schema === PREVIEW_COVER_SCHEMA && typeof json.theme === 'string'
+                && (json.html === null || typeof json.html === 'string') && typeof json.css === 'string') {
+                return { ok: true, cover: {
+                    theme: json.theme,
+                    style: typeof json.style === 'string' ? json.style : null,
+                    html: json.html, css: json.css,
+                    deps: Array.isArray(json.deps) ? json.deps.filter((d): d is string => typeof d === 'string') : [],
+                } };
+            }
+            return { ok: false, reason: 'the CLI answered in a shape this extension does not read', unsupported: true };
+        } catch {
+            return { ok: false, reason: 'the CLI did not answer with JSON', unsupported: false };
+        }
+    }
+    const text = (stderr.trim() || stdout.trim());
+    const unsupported = code === 2 && /unknown option "--(?:preview-cover|no-remote-images)"/.test(text);
+    // The CLI's own words, without the log's time stamp and decoration. The
+    // error comes after any warnings the run printed on its way to failing.
+    const lines = text.split('\n').map(l => l.replace(/^\s*\d+(?:\.\d+)?s\s+/, '').replace(/^[^\w"'(]+/, '').trim())
+        .filter(Boolean);
+    const first = lines.find(l => !/^(?:WARNING|NOTICE):/.test(l)) ?? lines[0];
+    return { ok: false, reason: first?.replace(/^Error:\s*/, '') || (code === null ? 'the CLI could not be started' : `exit ${code}`), unsupported };
 }

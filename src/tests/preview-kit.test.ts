@@ -117,6 +117,19 @@ describe('selectPreview', () => {
         assert.equal(selectPreview(doc('Theme: modern\nStyle:\n  Color: red'), INDEX)?.file, 'm/_base.css');
     });
 
+    it('lets the exporter-resolved theme and style replace the precedence chain', () => {
+        // Project defaults set Theme and Style; the document only says Mode.
+        const resolved = { theme: 'modern', style: 'Cherry' };
+        assert.deepEqual(selectPreview(doc('Mode: pdf'), INDEX, { forcedTheme: 'byword', resolved }),
+                         { theme: 'modern', file: 'm/cherry.css' });
+        assert.equal(selectPreview(doc('Mode: pdf\nStyle: mango'), INDEX, { resolved: { theme: 'modern', style: null } })?.file,
+                     'm/_base.css');
+    });
+
+    it('still leaves a document alone when a resolved theme is given', () => {
+        assert.equal(selectPreview(doc('title: Notes'), INDEX, { resolved: { theme: 'modern', style: null } }), null);
+    });
+
     it('selects nothing for a theme the kit does not hold', () => {
         assert.equal(selectPreview(doc('Theme: ./brand/theme'), INDEX), null);
         assert.equal(selectPreview(doc('Mode: pdf'), INDEX, { forcedTheme: 'nope' }), null);

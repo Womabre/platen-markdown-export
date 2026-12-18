@@ -26,11 +26,17 @@ export interface PreviewKitIndex {
 
 /** What `preview-plugin.js` exports that the extension uses. */
 export interface PreviewKitModule {
-    selectPreview(markdown: string, index: unknown, options: { forcedTheme?: string | null; envTheme?: string | null }):
-        { theme: string; file: string } | null;
+    selectPreview(markdown: string, index: unknown, options: {
+        forcedTheme?: string | null;
+        envTheme?: string | null;
+        resolved?: { theme: string; style: string | null } | null;
+    }): { theme: string; file: string } | null;
     styleElement(css: string): string;
     PREVIEW_OPEN: string;
     PREVIEW_CLOSE: string;
+    /** Absent from kits written before the cover: such a kit shows no cover. */
+    PREVIEW_BODY_OPEN?: string;
+    PREVIEW_BODY_CLOSE?: string;
 }
 
 /** The kit schema this extension understands. */
@@ -100,6 +106,85 @@ export interface PreviewHost {
     forcedTheme(): string | null;
     /** `EXPORT_THEME` as an export would see it. */
     envTheme(): string | null;
+    /** `platenMarkdownExport.preview.cover`. Absent: no cover. */
+    coverEnabled?(): boolean;
+    /**
+     * The cover built for a document, by its URI, or null while none is. It may
+     * be the previous build's while a newer one runs, so typing in the
+     * frontmatter does not blank the cover on every keystroke.
+     */
+    cover?(document: string): PreviewCover | null;
+    /**
+     * The theme and style the exporter resolved for a document with this
+     * source, project defaults included, or null when no finished cover says.
+     * Asked at parse time: VS Code tokenizes with no `currentDocument` (its
+     * tokens are cached per document) and names the document only to the
+     * renderer, so this is matched by the source's frontmatter instead.
+     */
+    coverResolved?(source: string): { theme: string; style: string | null } | null;
+}
+
+/**
+ * A document's cover as the CLI's `--preview-cover` built it, or why it could not.
+ * `html` is null for a document that gets no cover (an html-only `Mode`, say);
+ * `theme` and `style` still say what the exporter resolved, for the body.
+ */
+export type PreviewCover =
+    | { theme: string; style: string | null; html: string | null; css: string }
+    | { error: string };
+
+/**
+ * The frame the cover's sheet sits in: as wide as the pane, never wider than
+ * the paper, and the sheet scaled to fill it (`zoom` by typed arithmetic, which
+ * VS Code's Chromium supports). `overflow: hidden` clips what spills past the
+ * sheet, as the PDF page clips it. `--page-width` comes with the cover's CSS.
+ */
+export const COVER_FRAME_CSS = [
+    '#pme-preview > .pme-cover { container-type: inline-size; overflow: hidden; margin: 0 auto 2em;'
+        + ' max-width: var(--page-width, 210mm); }',
+    '#pme-preview > .pme-cover .cover-page { zoom: calc(100cqw / var(--page-width, 210mm)); page-break-after: auto; }',
+    '#pme-preview > .pme-cover-error { font-size: 0.85em; padding: 0.4em 0.8em; margin: 0 0 1em;'
+        + ' border: 1px solid rgba(200, 50, 50, 0.6); border-radius: 4px; }',
+].join('\n');
+
+function escapeHtml(text: string): string {
+    return text.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] as string);
+}
+
+/**
+ * The cover's markup for the renderer: outside the body and content levels, so
+ * the body's rules cannot reach it, then those levels reopened. A failure is a
+ * slim one-line box; the full reason is in the extension's output channel.
+ * Empty for no cover, or for a kit too old to say how to step out of the body.
+ */
+export function renderCover(entry: PreviewCover | null, module: PreviewKitModule, line: string | null): string {
+    if (!entry || !module.PREVIEW_BODY_CLOSE || !module.PREVIEW_BODY_OPEN) return '';
+    // Scroll sync maps the cover to the frontmatter's lines.
+    const at = scrollLine(line);
+    let inner: string;
+    if ('error' in entry) {
+        inner = `<div class="pme-cover-error code-line"${at}>Cover: ${escapeHtml(entry.error)}</div>`;
+    } else if (entry.html) {
+        inner = `<div class="pme-cover code-line"${at}>${entry.html}</div>${module.styleElement(entry.css)}`;
+    } else {
+        return '';
+    }
+    return `${module.PREVIEW_BODY_CLOSE}${inner}${module.styleElement(COVER_FRAME_CSS)}${module.PREVIEW_BODY_OPEN}`;
+}
+
+function scrollLine(line: string | null): string {
+    return line === null ? '' : ` data-line="${escapeHtml(line)}"`;
+}
+
+/**
+ * The failure box for a document the kit could not theme: an unknown theme,
+ * most often, which is also why there is no cover. No wrapper to step out of
+ * and no scope to style it by, so it carries its own style.
+ */
+export function renderBareCoverError(entry: PreviewCover | null, line: string | null): string {
+    if (!entry || !('error' in entry)) return '';
+    return `<div class="pme-cover-error code-line"${scrollLine(line)} style="font-size: 0.85em; padding: 0.4em 0.8em;`
+        + ` margin: 0 0 1em; border: 1px solid rgba(200, 50, 50, 0.6); border-radius: 4px;">Cover: ${escapeHtml(entry.error)}</div>`;
 }
 
 /** Token types the plugin adds. */
@@ -107,6 +192,7 @@ export const OPEN_TOKEN = 'platen_markdown_export_preview_open';
 export const CLOSE_TOKEN = 'platen_markdown_export_preview_close';
 export const SCROLL_OPEN_TOKEN = 'platen_markdown_export_preview_scroll_open';
 export const SCROLL_CLOSE_TOKEN = 'platen_markdown_export_preview_scroll_close';
+export const COVER_TOKEN = 'platen_markdown_export_preview_cover';
 
 /** Must match `SCROLL_CLASS` in the CLI's preview-plugin.ts, which the kit CSS styles. */
 export const SCROLL_CLASS = 'pme-scroll';
@@ -114,13 +200,33 @@ export const SCROLL_CLASS = 'pme-scroll';
 /* Structural types for the slice of markdown-it this plugin touches, so the
    extension needs no markdown-it dependency of its own — VS Code hands it the
    instance. */
-export interface Token { type: string; meta: unknown; block: boolean; nesting: number }
-export interface CoreState { src: string; tokens: Token[]; Token: new (type: string, tag: string, nesting: number) => Token }
+export interface Token {
+    type: string; meta: unknown; block: boolean; nesting: number;
+    map?: [number, number] | null;
+    attrGet?(name: string): string | null;
+}
+/** What VS Code puts in markdown-it's env: the document being rendered. */
+export interface PreviewEnv { currentDocument?: { toString(): string } }
+export interface CoreState {
+    src: string; tokens: Token[]; env?: PreviewEnv;
+    Token: new (type: string, tag: string, nesting: number) => Token;
+}
 export interface MarkdownItLike {
     core: { ruler: { push(name: string, rule: (state: CoreState) => void): void } };
     renderer: {
-        rules: Record<string, ((tokens: Token[], idx: number) => string) | undefined>;
+        rules: Record<string, ((tokens: Token[], idx: number, options?: unknown, env?: PreviewEnv) => string) | undefined>;
     };
+}
+
+/** The cover token's `meta` in a document the kit did not theme. */
+const BARE = 'bare';
+
+function coverToken(state: CoreState, bare: boolean): CoreState['tokens'][number] {
+    const token = new state.Token(COVER_TOKEN, 'div', 0);
+    token.block = true;
+    token.map = state.tokens.find(t => t.type === 'front_matter')?.map ?? [0, 1];
+    token.meta = bare ? BARE : null;
+    return token;
 }
 
 /**
@@ -141,11 +247,21 @@ export function previewMarkdownItPlugin(host: PreviewHost): (md: MarkdownItLike)
             if (!host.enabled()) return;
             const kit = host.kit();
             if (!kit) return;
+            const covers = Boolean(host.cover && host.coverEnabled?.());
             const pick = kit.module.selectPreview(state.src, kit.index, {
                 forcedTheme: host.forcedTheme(),
                 envTheme: host.envTheme(),
+                // What the exporter resolved, project defaults included, so the
+                // body agrees with the cover and the PDF.
+                resolved: covers ? host.coverResolved?.(state.src) ?? null : null,
             });
-            if (!pick || kit.css(pick.file) === null) return;
+            if (!pick || kit.css(pick.file) === null) {
+                // Unthemed. If the extension built (or failed) a cover for this
+                // document, a failure still has to show; only the renderer
+                // knows the document, so it decides.
+                if (covers) state.tokens.unshift(coverToken(state, true));
+                return;
+            }
 
             const open = new state.Token(OPEN_TOKEN, '', 1);
             open.block = true;
@@ -155,6 +271,12 @@ export function previewMarkdownItPlugin(host: PreviewHost): (md: MarkdownItLike)
             close.meta = pick.file;
             state.tokens.unshift(open);
             state.tokens.push(close);
+            if (covers) {
+                // Right after the opening wrapper, carrying the frontmatter's
+                // lines, which VS Code turns into the cover's `data-line`. Which
+                // cover it shows is the renderer's call: only it knows the document.
+                state.tokens.splice(1, 0, coverToken(state, false));
+            }
             boxTables(state);
         });
 
@@ -167,6 +289,16 @@ export function previewMarkdownItPlugin(host: PreviewHost): (md: MarkdownItLike)
             const kit = host.kit();
             const css = kit ? kit.css(String(tokens[idx].meta)) : null;
             return kit && css !== null ? `${kit.module.PREVIEW_CLOSE}${kit.module.styleElement(css)}` : '';
+        };
+        md.renderer.rules[COVER_TOKEN] = (tokens, idx, _options, env) => {
+            const kit = host.kit();
+            const document = env?.currentDocument?.toString();
+            if (!kit || !document || !host.coverEnabled?.() || !host.cover) return '';
+            const token = tokens[idx];
+            const line = token.attrGet?.('data-line') ?? (token.map ? String(token.map[0]) : null);
+            return token.meta === BARE
+                ? renderBareCoverError(host.cover(document), line)
+                : renderCover(host.cover(document), kit.module, line);
         };
         md.renderer.rules[SCROLL_OPEN_TOKEN] = () => (host.kit() ? `<div class="${SCROLL_CLASS}">` : '');
         md.renderer.rules[SCROLL_CLOSE_TOKEN] = () => (host.kit() ? '</div>' : '');

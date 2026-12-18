@@ -5,7 +5,8 @@ import * as os   from 'os';
 import * as path from 'path';
 import {
     loadPreviewKit, previewMarkdownItPlugin, OPEN_TOKEN, CLOSE_TOKEN, SCROLL_OPEN_TOKEN, SCROLL_CLOSE_TOKEN, PREVIEW_KIT_SCHEMA,
-    type CoreState, type MarkdownItLike, type PreviewHost, type PreviewKit,
+    COVER_TOKEN, COVER_FRAME_CSS,
+    type CoreState, type MarkdownItLike, type PreviewCover, type PreviewEnv, type PreviewHost, type PreviewKit,
 } from '../preview';
 
 /**
@@ -23,7 +24,7 @@ before(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pme-ext-preview-'));
 after(()  => { fs.rmSync(dir, { recursive: true, force: true }); });
 
 /** Writes a kit whose selectPreview answers `file` for any document containing `pick-me`. */
-function writeKit(name: string, opts: { schema?: number; file?: string; marker?: string } = {}): string {
+function writeKit(name: string, opts: { schema?: number; file?: string; marker?: string; noBody?: boolean } = {}): string {
     const kit = path.join(dir, name);
     fs.mkdirSync(path.join(kit, 'css'), { recursive: true });
     fs.writeFileSync(path.join(kit, 'index.json'), JSON.stringify({ schema: opts.schema ?? PREVIEW_KIT_SCHEMA, generator: 'test' }));
@@ -39,6 +40,7 @@ exports.selectPreview = function (markdown, index, options) {
 exports.styleElement = function (css) { return '<style>' + css + '</style>'; };
 exports.PREVIEW_OPEN = '<div class="open ' + ${marker} + '">';
 exports.PREVIEW_CLOSE = '</div>';
+${opts.noBody ? '' : "exports.PREVIEW_BODY_OPEN = '<body>'; exports.PREVIEW_BODY_CLOSE = '</body>';"}
 `);
     return kit;
 }
@@ -71,6 +73,7 @@ describe('loadPreviewKit', () => {
 class Token {
     meta: unknown = null;
     block = false;
+    map: [number, number] | null = null;
     constructor(public type: string, public tag: string, public nesting: number) {}
 }
 
@@ -80,13 +83,14 @@ function fakeMarkdownIt() {
         core: { ruler: { push: (_name, rule) => { coreRules.push(rule); } } },
         renderer: { rules: {} },
     };
+    // Like VS Code: tokens are made with no document; only the renderer is told.
     const parse = (src: string, body: Token[] = [new Token('paragraph_open', 'p', 1)]): CoreState['tokens'] => {
         const state: CoreState = { src, tokens: body, Token };
         for (const rule of coreRules) rule(state);
         return state.tokens;
     };
-    const render = (tokens: CoreState['tokens']): string =>
-        tokens.map((t, i) => md.renderer.rules[t.type]?.(tokens, i) ?? `<${t.type}>`).join('');
+    const render = (tokens: CoreState['tokens'], env?: PreviewEnv): string =>
+        tokens.map((t, i) => md.renderer.rules[t.type]?.(tokens, i, {}, env) ?? `<${t.type}>`).join('');
     return { md, parse, render };
 }
 
@@ -133,7 +137,7 @@ describe('previewMarkdownItPlugin', () => {
         previewMarkdownItPlugin(host(kit, { forcedTheme: () => 'modern', envTheme: () => 'github' }))(md);
         parse('pick-me');
         const calls = (kit.module as unknown as { calls: unknown[] }).calls;
-        assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1))), { forcedTheme: 'modern', envTheme: 'github' });
+        assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1))), { forcedTheme: 'modern', envTheme: 'github', resolved: null });
     });
 
     it('boxes each outermost table of a themed document, and nothing in any other', () => {
@@ -164,5 +168,101 @@ describe('previewMarkdownItPlugin', () => {
         const tokens = parse('pick-me');
         current = null;
         assert.equal(render(tokens), '<paragraph_open>');
+    });
+});
+
+describe('the cover in the preview', () => {
+    const DOC = 'file:///work/doc.md';
+    const env: PreviewEnv = { currentDocument: { toString: () => DOC } };
+    const built: PreviewCover = { theme: 'modern', style: 'Cherry', html: '<div class="cover-page">C</div>', css: '.c{}' };
+    const front = () => {
+        const t = new Token('front_matter', '', 0);
+        t.map = [0, 4];
+        return [t, new Token('paragraph_open', 'p', 1)];
+    };
+    const withCover = (kit: PreviewKit, entry: PreviewCover | null, overrides: Partial<PreviewHost> = {}) =>
+        host(kit, { coverEnabled: () => true, cover: (d) => (d === DOC ? entry : null), ...overrides });
+
+    it('puts a cover token right after the opening wrapper, carrying the frontmatter lines', () => {
+        const kit = loadPreviewKit(writeKit('cover-tokens'))!;
+        const { md, parse } = fakeMarkdownIt();
+        previewMarkdownItPlugin(withCover(kit, built))(md);
+        const tokens = parse('pick-me', front());
+        assert.deepEqual(tokens.map(t => t.type), [OPEN_TOKEN, COVER_TOKEN, 'front_matter', 'paragraph_open', CLOSE_TOKEN]);
+        assert.deepEqual(tokens[1].map, [0, 4]);
+    });
+
+    it('renders the cover outside the body, with its CSS and the frame, then reopens the body', () => {
+        const kit = loadPreviewKit(writeKit('cover-render'))!;
+        const { md, parse, render } = fakeMarkdownIt();
+        previewMarkdownItPlugin(withCover(kit, built))(md);
+        const html = render(parse('pick-me', front()), env);
+        assert.ok(html.startsWith(`<div class="open v1"></body><div class="pme-cover code-line" data-line="0">`
+            + `<div class="cover-page">C</div></div><style>.c{}</style><style>${COVER_FRAME_CSS}</style><body>`), html);
+    });
+
+    it('shows a slim box with the reason when the cover failed, escaped', () => {
+        const kit = loadPreviewKit(writeKit('cover-error'))!;
+        const { md, parse, render } = fakeMarkdownIt();
+        previewMarkdownItPlugin(withCover(kit, { error: 'Unknown theme "<x>"' }))(md);
+        assert.match(render(parse('pick-me', front()), env),
+            /<div class="pme-cover-error code-line" data-line="0">Cover: Unknown theme &quot;&lt;x&gt;&quot;<\/div>/);
+    });
+
+    it('renders nothing while the cover builds, for a document without one, or from a kit too old for covers', () => {
+        const cases: Array<[string, PreviewKit, PreviewCover | null]> = [
+            ['building', loadPreviewKit(writeKit('cover-none'))!, null],
+            ['html-only document', loadPreviewKit(writeKit('cover-null'))!, { ...built, html: null }],
+            ['old kit', loadPreviewKit(writeKit('cover-old', { noBody: true }))!, built],
+        ];
+        for (const [label, kit, entry] of cases) {
+            const { md, parse, render } = fakeMarkdownIt();
+            previewMarkdownItPlugin(withCover(kit, entry))(md);
+            assert.equal(render(parse('pick-me', front()), env),
+                '<div class="open v1"><front_matter><paragraph_open></div><style>h1 { color: red }</style>', label);
+        }
+    });
+
+    it('shows a failure in a document the kit could not theme, standalone, and nothing else there', () => {
+        const kit = loadPreviewKit(writeKit('cover-bare'))!;
+        const failed = fakeMarkdownIt();
+        previewMarkdownItPlugin(withCover(kit, { error: 'Theme not found: "nope"' }))(failed.md);
+        const tokens = failed.parse('# unknown theme', front());
+        assert.deepEqual(tokens.map(t => t.type), [COVER_TOKEN, 'front_matter', 'paragraph_open']);
+        assert.match(failed.render(tokens, env),
+            /^<div class="pme-cover-error code-line" data-line="0" style="[^"]+">Cover: Theme not found: &quot;nope&quot;<\/div><front_matter>/);
+
+        const built_ = fakeMarkdownIt();
+        previewMarkdownItPlugin(withCover(kit, built))(built_.md);
+        assert.equal(built_.render(built_.parse('# unknown theme', front()), env), '<front_matter><paragraph_open>');
+    });
+
+    it('adds no cover token when covers are off, and renders none without a document to look it up by', () => {
+        const kit = loadPreviewKit(writeKit('cover-off'))!;
+        const off = fakeMarkdownIt();
+        previewMarkdownItPlugin(withCover(kit, built, { coverEnabled: () => false }))(off.md);
+        assert.ok(!off.parse('pick-me', front()).some(t => t.type === COVER_TOKEN));
+
+        const nameless = fakeMarkdownIt();
+        previewMarkdownItPlugin(withCover(kit, built))(nameless.md);
+        assert.doesNotMatch(nameless.render(nameless.parse('pick-me', front())), /pme-cover/);
+    });
+
+    it('hands the kit the theme and style the exporter resolved for this source, and nothing with covers off', () => {
+        const kit = loadPreviewKit(writeKit('cover-resolved'))!;
+        const calls = (kit.module as unknown as { calls: Array<{ resolved?: unknown }> }).calls;
+        const asked: string[] = [];
+        const coverResolved = (src: string) => { asked.push(src); return { theme: 'modern', style: 'Cherry' }; };
+
+        const on = fakeMarkdownIt();
+        previewMarkdownItPlugin(withCover(kit, built, { coverResolved }))(on.md);
+        on.parse('pick-me', front());
+        assert.deepEqual(calls.at(-1)?.resolved, { theme: 'modern', style: 'Cherry' });
+        assert.deepEqual(asked, ['pick-me']);
+
+        const off = fakeMarkdownIt();
+        previewMarkdownItPlugin(withCover(kit, built, { coverResolved, coverEnabled: () => false }))(off.md);
+        off.parse('pick-me', front());
+        assert.equal(calls.at(-1)?.resolved, null);
     });
 });

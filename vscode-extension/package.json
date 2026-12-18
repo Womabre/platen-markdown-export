@@ -2,7 +2,7 @@
   "name": "platen-markdown-export-vscode",
   "displayName": "Platen Markdown Export",
   "description": "Export Markdown (or HTML) to print-quality PDF / standalone HTML via the platen-markdown-export CLI.",
-  "version": "1.6.2",
+  "version": "1.7.0",
   "license": "MIT",
   "private": true,
   "publisher": "Womabre",
@@ -234,7 +234,17 @@
         "platenMarkdownExport.preview.enabled": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Show export documents in VS Code's built-in Markdown preview in their theme and style - the export's own CSS, chosen the way an export chooses it (`theme` setting, then the `Theme` frontmatter, then `EXPORT_THEME`, then `default`).\n\nOnly documents whose frontmatter declares `Mode`, `Theme` or `Style` are themed; every other Markdown file keeps the preview's normal look. It themes the text only: pages, the cover, running headers and rendered diagrams appear in the export alone.\n\nThe stylesheets are rebuilt when the extension starts and when theme folders change. After editing a theme's CSS, run **Platen Markdown Export: Refresh Preview Themes**."
+          "markdownDescription": "Show export documents in VS Code's built-in Markdown preview in their theme and style - the export's own CSS, chosen the way an export chooses it (`theme` setting, then the `Theme` frontmatter, then `EXPORT_THEME`, then `default`).\n\nOnly documents whose frontmatter declares `Mode`, `Theme` or `Style` are themed; every other Markdown file keeps the preview's normal look. It shows the cover at the top of a document whose `Mode` includes `pdf` (see `preview.cover`); pages, running headers and rendered diagrams appear in the export alone.\n\nThe stylesheets are rebuilt when the extension starts and when theme folders change. After editing a theme's CSS, run **Platen Markdown Export: Refresh Preview Themes**."
+        },
+        "platenMarkdownExport.preview.cover": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Show the document's cover at the top of the preview, as the PDF will show it, built by the CLI from the editor's unsaved text and updated as you edit the frontmatter or the files the cover reads.\n\nOnly documents whose `Mode` includes `pdf` and whose `Cover Page` is not `false` get one: the HTML export's banner is not shown. Needs `preview.enabled`. While the cover builds, nothing shows in its place; when it cannot be built, a one-line box says why and the output channel has the details."
+        },
+        "platenMarkdownExport.preview.coverRemoteImages": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Fetch a cover's remote images (a `Style` photo or a `Cover Logo` given as a URL) for the preview. Only HTTPS is fetched, only what decodes as an image is kept, and nothing is written to disk. Off, each remote image gets a neutral placeholder and no request is made. The PDF export is not affected."
         },
         "platenMarkdownExport.frontmatterCompletion": {
           "type": "boolean",

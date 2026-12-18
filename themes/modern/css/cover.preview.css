@@ -1,0 +1,8 @@
+/* Preview only (cover.preview.css): rules for where Chromium lays out this
+   cover differently from WeasyPrint, so the live preview shows what the PDF
+   shows. The PDF never reads this file.
+
+   WeasyPrint lets the logo slot grow past its max-height inside the flex
+   column, which centres the logo panel on the page; Chromium honours the cap
+   and the panel sits high. Lift the cap. */
+#cover-logo-slot { max-height: none; }
