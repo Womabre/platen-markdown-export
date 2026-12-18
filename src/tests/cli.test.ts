@@ -734,6 +734,40 @@ describe('parseArgs --inspect', () => {
     });
 });
 
+describe('parseArgs --preview-cover', () => {
+    it('sets the flag, reads remote images by default, and still requires a document', () => {
+        args('--preview-cover', 'doc.md');
+        const r = parseArgs();
+        assert.equal(r.previewCover, true);
+        assert.equal(r.remoteImages, true);
+        assert.equal(r.inputFile, 'doc.md');
+    });
+
+    it('turns remote images off with --no-remote-images', () => {
+        args('--preview-cover', '--no-remote-images', 'doc.md');
+        assert.equal(parseArgs().remoteImages, false);
+    });
+
+    it('rejects --no-remote-images without --preview-cover', () => {
+        args('--no-remote-images', 'doc.md');
+        assert.throws(() => parseArgs(), (e: unknown) =>
+            e instanceof ExitError && e.exitCode === 2 && /only means something with --preview-cover/.test(e.message));
+    });
+
+    it('takes no value', () => {
+        args('--preview-cover=yes', 'doc.md');
+        assert.throws(() => parseArgs(), (e: unknown) => e instanceof ExitError && e.exitCode === 2);
+    });
+
+    for (const clash of [['--watch'], ['--release'], ['--inspect'], ['--open'], ['--mode', 'pdf'], ['-o', 'x.pdf']]) {
+        it(`refuses ${clash[0]}, which a read-only question cannot honour`, () => {
+            args('--preview-cover', ...clash, 'doc.md');
+            assert.throws(() => parseArgs(), (e: unknown) =>
+                e instanceof ExitError && e.exitCode === 2 && /--preview-cover cannot be combined/.test(e.message));
+        });
+    }
+});
+
 describe('parseArgs --answers', () => {
     it('is a usage error without --init', () => {
         args('--answers', 'a.json', 'doc.md');

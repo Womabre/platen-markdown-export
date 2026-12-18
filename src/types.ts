@@ -389,6 +389,10 @@ export interface ParsedArgs {
      * reader living in the editor.
      */
     inspect: boolean;
+    /** `--preview-cover`: print the cover for the live preview as JSON, reading the text on stdin. */
+    previewCover: boolean;
+    /** False with `--no-remote-images`: the preview cover fetches no remote image. */
+    remoteImages: boolean;
     /**
      * `--release-note`: the Remarks for the revision being released.
      *

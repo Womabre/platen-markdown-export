@@ -10,6 +10,7 @@ import * as path                    from 'path';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { version: APP_VERSION } = require('../package.json') as { version: string };
 import { parseArgs, resolveThemeRoots } from './cli';
+import { buildPreviewCover } from './preview-cover';
 import { resolveExportPlan, resolveThemeName, resolveInputPaths, type ExportPlan } from './plan';
 import { log, logResult }            from './logger';
 import { extractFrontmatter, isReleasedStatus } from './frontmatter';
@@ -556,7 +557,7 @@ async function reportDryRun(o: {
  *          recognise its own write and the second to know what to watch.
  */
 export async function main(opts: { inWatch?: boolean; argv?: string[] } = {}): Promise<ExportResult> {
-    const { inputFile, stylesheetPath: cliStylesheet, theme: cliTheme, mode: cliMode, output: cliOutput, dpi: cliDpi, pdfVariant: cliPdfVariant, infographicIcons: cliInfographicIcons, quiet, open, noBump, release, noRevisionBump, setup, checkSetup, json, watch, dryRun, clearCache: clearCacheFlag, strict, inspect, releaseNote, themePaths } = parseArgs(opts.argv);
+    const { inputFile, stylesheetPath: cliStylesheet, theme: cliTheme, mode: cliMode, output: cliOutput, dpi: cliDpi, pdfVariant: cliPdfVariant, infographicIcons: cliInfographicIcons, quiet, open, noBump, release, noRevisionBump, setup, checkSetup, json, watch, dryRun, clearCache: clearCacheFlag, strict, inspect, previewCover, remoteImages, releaseNote, themePaths } = parseArgs(opts.argv);
     setQuiet(quiet);
     // Per run, so a --watch loop judges each export on its own rather than
     // failing every export after the first one that warned.
@@ -574,6 +575,21 @@ export async function main(opts: { inWatch?: boolean; argv?: string[] } = {}): P
     // `--setup`, `--check-setup` and `--clear-cache` read no document — see commands.ts.
     const command = standaloneCommand({ setup, checkSetup, json, clearCache: clearCacheFlag });
     if (command) { await command(); return NOTHING_EXPORTED; }
+
+    // `--preview-cover` builds the cover from the editor's unsaved text, which
+    // arrives on stdin, and prints it as JSON. It opens no source handle and
+    // writes nothing: the document on disk may be older than what is on screen.
+    // Progress is silenced so stdout carries only the JSON; warnings and
+    // notices still reach stderr, where the extension logs them.
+    if (previewCover) {
+        setQuiet(true);
+        const cover = await buildPreviewCover({
+            file: inputFile, source: fs.readFileSync(0, 'utf8'),
+            forcedTheme: cliTheme, themePaths, remoteImages,
+        });
+        logResult(JSON.stringify(cover));
+        return NOTHING_EXPORTED;
+    }
 
     // `--watch` drives repeated calls back into this function with `inWatch`
     // set, so everything below runs per change exactly as a single export does.

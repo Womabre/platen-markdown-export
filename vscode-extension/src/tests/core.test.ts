@@ -19,6 +19,7 @@ import {
     shouldAskAboutDependencies, nodeInstallFailure, installResultMessage, missingKey, type Dependency,
     mcpServerScript, mcpServerEnv, MCP_SERVER_PACKAGED,
     CLI_MIN_NODE, nodeVersionAtLeast, nodeRuntime, needsHomebrewFirst, HOMEBREW_INSTALL_COMMAND,
+    wantsCoverBuild, coverKey, previewCoverArgs, parseCoverOutput, PREVIEW_COVER_SCHEMA,
 } from '../core';
 
 /**
@@ -962,5 +963,71 @@ describe('mcpServerEnv', () => {
     });
     it('sets no EXPORT_THEME_PATH without theme folders', () => {
         assert.equal('EXPORT_THEME_PATH' in mcpServerEnv({ themePaths: [' '], inheritedThemePath: '/old' }), false);
+    });
+});
+
+// ── The cover in the preview ──────────────────────────────────────────────────
+
+describe('wantsCoverBuild', () => {
+    it('asks for a cover only for frontmatter that speaks to this tool', () => {
+        assert.equal(wantsCoverBuild('---\nMode: pdf\n---\n# x'), true);
+        assert.equal(wantsCoverBuild('---\ntheme: modern\n---\n'), true);
+        assert.equal(wantsCoverBuild('# README'), false);
+        assert.equal(wantsCoverBuild('---\ntitle: Notes\n---\n'), false);
+        assert.equal(wantsCoverBuild('---\nInfo:\n  Mode: pdf\n---\n'), false);
+    });
+});
+
+describe('coverKey', () => {
+    const base = { text: '---\nMode: pdf\n---\nbody', forcedTheme: null, envTheme: null, themePaths: [] as string[], remoteImages: true };
+
+    it('ignores the body, so typing there never rebuilds the cover', () => {
+        assert.equal(coverKey(base), coverKey({ ...base, text: '---\nMode: pdf\n---\nanother body' }));
+    });
+
+    it('changes with each input a cover is built from', () => {
+        const variants = [
+            { ...base, text: '---\nMode: pdf\nTitle: A\n---\nbody' },
+            { ...base, forcedTheme: 'modern' },
+            { ...base, envTheme: 'gaia' },
+            { ...base, themePaths: ['/themes'] },
+            { ...base, remoteImages: false },
+        ];
+        const keys = new Set([coverKey(base), ...variants.map(coverKey)]);
+        assert.equal(keys.size, variants.length + 1);
+    });
+});
+
+describe('previewCoverArgs', () => {
+    it('passes theme paths, the theme setting and the remote-image switch, then the file', () => {
+        assert.deepEqual(previewCoverArgs(['cli.js'], { forcedTheme: ' modern ', themePaths: ['/t'], remoteImages: false }, '/d/doc.md'),
+            ['cli.js', '--theme-path', '/t', '--theme', 'modern', '--preview-cover', '--no-remote-images', '/d/doc.md']);
+        assert.deepEqual(previewCoverArgs(['cli.js'], { forcedTheme: null, themePaths: [], remoteImages: true }, '/d/doc.md'),
+            ['cli.js', '--preview-cover', '/d/doc.md']);
+    });
+});
+
+describe('parseCoverOutput', () => {
+    const answer = { schema: PREVIEW_COVER_SCHEMA, theme: 'modern', style: null, html: '<div></div>', css: '', deps: ['/a', 3] };
+
+    it('reads a cover, dropping deps that are not paths', () => {
+        assert.deepEqual(parseCoverOutput(0, `\n  ${JSON.stringify(answer)}\n`, ''),
+            { ok: true, cover: { theme: 'modern', style: null, html: '<div></div>', css: '', deps: ['/a'] } });
+    });
+
+    it('treats an answer of another schema, or an older CLI, as unsupported rather than an error', () => {
+        assert.deepEqual(parseCoverOutput(0, JSON.stringify({ ...answer, schema: 2 }), ''),
+            { ok: false, reason: 'the CLI answered in a shape this extension does not read', unsupported: true });
+        const old = parseCoverOutput(2, '', 'Error: unknown option "--preview-cover"\n\nUsage: …');
+        assert.equal(old.ok, false);
+        assert.equal(!old.ok && old.unsupported, true);
+    });
+
+    it('gives a failure the CLI\'s own reason, undecorated and past any warnings', () => {
+        assert.deepEqual(parseCoverOutput(3, '', '  0.3s  ⚠  WARNING: x\nTheme not found: "nope"'),
+            { ok: false, reason: 'Theme not found: "nope"', unsupported: false });
+        assert.deepEqual(parseCoverOutput(3, '', 'Error: Theme not found: "nope"\n'),
+            { ok: false, reason: 'Theme not found: "nope"', unsupported: false });
+        assert.deepEqual(parseCoverOutput(null, '', ''), { ok: false, reason: 'the CLI could not be started', unsupported: false });
     });
 });

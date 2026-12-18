@@ -7,7 +7,7 @@ import * as http from 'http';
 import * as net  from 'net';
 import sharp from 'sharp';
 import { fetchRemote, fetchRemoteText, fetchAsBase64, fetchAsBuffer, normalizeRaster, resolveRedirect,
-         isPrivateAddress, BlockedHostError } from '../fetch';
+         isPrivateAddress, BlockedHostError, fetchPreviewImage, PREVIEW_IMAGE_LIMITS } from '../fetch';
 import { CONFIG } from '../config';
 
 // These suites drive the fetcher against a loopback server, which the
@@ -457,4 +457,74 @@ describe('fetchRemote refuses a private address however it is spelled', () => {
             await assert.rejects(() => fetchRemote(url), (err: unknown) => err instanceof BlockedHostError);
         });
     }
+});
+
+// ── fetchPreviewImage ─────────────────────────────────────────────────────────
+
+describe('fetchPreviewImage', () => {
+    let previewServer: http.Server;
+    let base: string;
+    // The loopback test server speaks http:, which the preview refuses; these
+    // limits allow it so the decoding rules can be exercised.
+    const overHttp = { ...PREVIEW_IMAGE_LIMITS, protocols: ['http:'] };
+    let hits = 0;
+
+    before(async () => {
+        const big = await sharp({ create: { width: 3000, height: 1500, channels: 3, background: '#336699' } }).jpeg().toBuffer();
+        let port2 = 0;
+        ({ server: previewServer, port: port2 } = await startTestServer((req, res) => {
+            hits++;
+            const routes: Record<string, [string, Buffer | string]> = {
+                '/big.jpg':   ['image/jpeg', big],
+                // A mislabelled body is judged by its bytes, not its header.
+                '/svg':       ['text/plain', '<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>'],
+                '/page':      ['image/png', '<!DOCTYPE html><html><body>not an image</body></html>'],
+                '/tiny.png':  ['image/png', TINY_PNG],
+            };
+            const route = routes[req.url ?? ''];
+            if (!route) { res.writeHead(404); res.end(); return; }
+            res.writeHead(200, { 'Content-Type': route[0] });
+            res.end(route[1]);
+        }));
+        base = `http://127.0.0.1:${port2}`;
+    });
+    after(() => previewServer.close());
+
+    it('refuses http: under the preview limits, before any request', async () => {
+        const before = hits;
+        await assert.rejects(fetchPreviewImage(`${base}/tiny.png`, 1200), /Unsupported URL scheme: http:/);
+        assert.equal(hits, before);
+    });
+
+    it('re-encodes a raster at the screen cap', async () => {
+        const { buffer, mimeType } = await fetchPreviewImage(`${base}/big.jpg`, 1200, overHttp);
+        assert.equal(mimeType, 'image/jpeg');
+        const meta = await sharp(buffer).metadata();
+        assert.equal(Math.max(meta.width ?? 0, meta.height ?? 0), 1200);
+    });
+
+    it('passes an SVG through as SVG', async () => {
+        const { buffer, mimeType } = await fetchPreviewImage(`${base}/svg`, 1200, overHttp);
+        assert.equal(mimeType, 'image/svg+xml');
+        assert.match(buffer.toString('utf8'), /<svg/);
+    });
+
+    it('refuses a body that does not decode as an image, whatever its header says', async () => {
+        await assert.rejects(fetchPreviewImage(`${base}/page`, 1200, overHttp), /Not an image/);
+    });
+
+    it('holds the response to the size cap', async () => {
+        await assert.rejects(fetchPreviewImage(`${base}/big.jpg`, 1199, { ...overHttp, maxBytes: 1024 }), /Response too large/);
+    });
+
+    it('fetches a URL once per process and cap, and retries one that failed', async () => {
+        const first = hits;
+        await fetchPreviewImage(`${base}/tiny.png`, 640, overHttp);
+        await fetchPreviewImage(`${base}/tiny.png`, 640, overHttp);
+        assert.equal(hits - first, 1);
+        const second = hits;
+        await assert.rejects(fetchPreviewImage(`${base}/page`, 640, overHttp));
+        await assert.rejects(fetchPreviewImage(`${base}/page`, 640, overHttp));
+        assert.equal(hits - second, 2);
+    });
 });

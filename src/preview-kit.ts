@@ -19,9 +19,11 @@
  * Which stylesheet a document gets is decided at preview time by
  * `preview-plugin.ts`, which both formats carry verbatim.
  *
- * What a preview cannot show is not attempted: pages, the cover, running
- * headers, and anything the export draws rather than styles (diagrams, captions,
- * includes). Layer 1 is the look of the text.
+ * What a preview cannot show is not attempted: pages, running headers, and
+ * anything the export draws rather than styles (diagrams, captions, includes).
+ * Layer 1 is the look of the text. Layer 2, the cover, is not in the kit: the
+ * VS Code extension asks `--preview-cover` for it per document (preview-cover.ts,
+ * ADR 0001).
  */
 
 import * as fs from 'fs';

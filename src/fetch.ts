@@ -214,12 +214,25 @@ export function resolveRedirect(
     return { url: target.toString(), headers: sameOrigin ? headers : {} };
 }
 
-export function fetchRemote(url: string, maxRedirects = 5, headers: Record<string, string> = {}): Promise<FetchResult> {
+/**
+ * Tighter limits for one caller. Each falls back to the export's own: the
+ * scheme allowlist, `CONFIG.fetchTimeoutMs` and `CONFIG.maxResponseBytes`. A
+ * redirect is held to the same limits, so an `https:` URL cannot bounce to
+ * `http:` past a caller that allows only `https:`.
+ */
+export interface FetchLimits {
+    protocols?: readonly string[];
+    timeoutMs?: number;
+    maxBytes?: number;
+}
+
+export function fetchRemote(url: string, maxRedirects = 5, headers: Record<string, string> = {}, limits: FetchLimits = {}): Promise<FetchResult> {
     return new Promise((resolve, reject) => {
         const parsed = new URL(url);
-        if (!ALLOWED_PROTOCOLS.has(parsed.protocol)) {
+        if (!ALLOWED_PROTOCOLS.has(parsed.protocol) || (limits.protocols && !limits.protocols.includes(parsed.protocol))) {
             return reject(new Error(`Unsupported URL scheme: ${parsed.protocol}//… (${url})`));
         }
+        const maxBytes = limits.maxBytes ?? CONFIG.maxResponseBytes;
         // Two checks, because they catch different things: the literal-IP case
         // never reaches DNS, and the hostname case must be judged on the address
         // actually dialled. A redirect recurses through here, so it gets both.
@@ -228,7 +241,7 @@ export function fetchRemote(url: string, maxRedirects = 5, headers: Record<strin
 
         const lib = parsed.protocol === 'https:' ? https : http;
 
-        const req = lib.get(url, { timeout: CONFIG.fetchTimeoutMs, headers, lookup: guardedLookup }, res => {
+        const req = lib.get(url, { timeout: limits.timeoutMs ?? CONFIG.fetchTimeoutMs, headers, lookup: guardedLookup }, res => {
             if (res.statusCode && [301, 302, 303, 307, 308].includes(res.statusCode)) {
                 if (!res.headers.location) {
                     res.resume();
@@ -242,7 +255,7 @@ export function fetchRemote(url: string, maxRedirects = 5, headers: Record<strin
                 } catch (err: unknown) {
                     return reject(err instanceof Error ? err : new Error(String(err)));
                 }
-                return resolve(fetchRemote(next.url, maxRedirects - 1, next.headers));
+                return resolve(fetchRemote(next.url, maxRedirects - 1, next.headers, limits));
             }
             if (res.statusCode && res.statusCode >= 400) {
                 res.resume();
@@ -254,10 +267,10 @@ export function fetchRemote(url: string, maxRedirects = 5, headers: Record<strin
             res.on('data', (chunk: Buffer) => {
                 if (sizeExceeded) return;
                 totalBytes += chunk.length;
-                if (totalBytes > CONFIG.maxResponseBytes) {
+                if (totalBytes > maxBytes) {
                     sizeExceeded = true;
                     req.destroy();
-                    reject(new Error(`Response too large (limit: ${CONFIG.maxResponseBytes / 1024 / 1024} MB) for ${url}`));
+                    reject(new Error(`Response too large (limit: ${maxBytes / 1024 / 1024} MB) for ${url}`));
                     return;
                 }
                 chunks.push(chunk);
@@ -329,4 +342,60 @@ export async function fetchAsBuffer(source: string): Promise<{ buffer: Buffer; m
         return { buffer: fs.readFileSync(source), mimeType };
     }
     throw new Error(`Source not found: ${source}`);
+}
+
+// ── Remote images for the live preview ───────────────────────────────────────
+
+/**
+ * The preview's limits for a remote cover image, tighter than the export's.
+ *
+ * HTTPS only, because the preview's Strict security level blocks `http:`
+ * images, and inlining one as a `data:` URL must not get around that. A short
+ * timeout and a small cap, because the fetch runs while the author types.
+ */
+export const PREVIEW_IMAGE_LIMITS: Required<FetchLimits> = {
+    protocols: ['https:'],
+    timeoutMs: 5_000,
+    maxBytes: 10 * 1024 * 1024,
+};
+
+/** Whether a body is an SVG document, judged on its bytes and not its header. */
+function looksLikeSvg(buffer: Buffer): boolean {
+    const head = buffer.subarray(0, 2048).toString('utf8').replace(/^\uFEFF/, '').trimStart();
+    return /^(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*(?:<!DOCTYPE svg[^>]*>\s*)?<svg[\s>]/i.test(head);
+}
+
+/** Fetched preview images, per URL and cap, for the life of the process; in memory only. */
+const previewImageCache = new Map<string, Promise<FetchResult>>();
+
+/**
+ * Fetches a remote image for the live preview, accepting only an image.
+ *
+ * On top of `fetchRemote`'s guards (scheme allowlist, no private or loopback
+ * address, redirect guard): the preview's limits, and a body that must decode
+ * as an image. A raster is re-encoded through sharp at `maxPx` on its long edge,
+ * which also drops its metadata; an SVG passes as it is, since a `data:` SVG in
+ * an `<img>` runs no script. Anything else is refused. Nothing reaches the disk.
+ */
+export function fetchPreviewImage(url: string, maxPx: number, limits: FetchLimits = PREVIEW_IMAGE_LIMITS): Promise<FetchResult> {
+    const key = `${maxPx}\u0000${url}`;
+    const cached = previewImageCache.get(key);
+    if (cached) return cached;
+    const pending = (async (): Promise<FetchResult> => {
+        const { buffer } = await fetchRemote(url, 5, {}, limits);
+        if (looksLikeSvg(buffer)) return { buffer, mimeType: 'image/svg+xml' };
+        let meta: sharp.Metadata;
+        try { meta = await sharp(buffer).metadata(); }
+        catch { throw new Error(`Not an image: ${url}`); }
+        if (!meta.width || !meta.height) throw new Error(`Not an image: ${url}`);
+        const scale = Math.min(1, maxPx / Math.max(meta.width, meta.height));
+        const resized = sharp(buffer).resize(Math.round(meta.width * scale), Math.round(meta.height * scale), { fit: 'fill' });
+        return meta.hasAlpha
+            ? { buffer: await resized.png().toBuffer(), mimeType: 'image/png' }
+            : { buffer: await resized.flatten({ background: '#ffffff' }).jpeg({ quality: 80 }).toBuffer(), mimeType: 'image/jpeg' };
+    })();
+    // A failure is not remembered: the next build tries again.
+    pending.catch(() => previewImageCache.delete(key));
+    previewImageCache.set(key, pending);
+    return pending;
 }

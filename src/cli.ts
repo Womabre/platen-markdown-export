@@ -34,6 +34,14 @@ Options:
                            nothing. Meant for tooling — the VS Code extension asks
                            this whether the revision it is about to release
                            already carries a note
+      --preview-cover      Print the document's cover for a live preview as JSON
+                           and exit. Reads the document's current text on stdin;
+                           the file path locates its assets, project defaults
+                           and theme. Writes nothing. The VS Code extension uses
+                           this to show the cover in its built-in preview
+      --no-remote-images   With --preview-cover: fetch no remote image; each gets
+                           a neutral placeholder. Without it, only HTTPS images
+                           are fetched, and only what decodes as an image is kept
       --mode <pdf|html|debug>   Override the Mode frontmatter field
       --dpi <number>       Override WeasyPrint DPI (default: 300)
       --pdf-variant <id>   Tag the PDF as a conformance level WeasyPrint itself
@@ -440,6 +448,8 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
     let clearCacheFlag            = false;
     let strict                    = false;
     let inspect                   = false;
+    let previewCover              = false;
+    let noRemoteImages            = false;
     let checkSetup                = false;
     let json                      = false;
 
@@ -489,6 +499,8 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
             case '--strict':                strict         = bare(flag, value); break;
             case '--clear-cache':           clearCacheFlag = bare(flag, value); break;
             case '--inspect':               inspect        = bare(flag, value); break;
+            case '--preview-cover':         previewCover   = bare(flag, value); break;
+            case '--no-remote-images':      noRemoteImages = bare(flag, value); break;
             case '--check-setup':           checkSetup     = bare(flag, value); break;
             // The pre-pass consumes --json for the listings; --check-setup reads it below.
             case '--json':                  json           = bare(flag, value); break;
@@ -531,6 +543,7 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
                  dpi: null, quiet, open: false, noBump: false, release: false,
                  noRevisionBump: false, setup, checkSetup, json, watch: false, dryRun: false,
                  clearCache: clearCacheFlag, strict: false, inspect: false,
+                 previewCover: false, remoteImages: true,
                  releaseNote: null, themePaths, pdfVariant: null, infographicIcons: null };
     }
 
@@ -556,6 +569,18 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
     if (releaseNote !== null && !release)
         throw new ExitError('Error: --release-note only means something with --release\n', 2);
 
+    if (noRemoteImages && !previewCover)
+        throw new ExitError('Error: --no-remote-images only means something with --preview-cover\n', 2);
+    // A read-only question, like --inspect: anything that would write, render
+    // or keep running is a contradiction rather than something to ignore.
+    if (previewCover) {
+        const clash = [inspect && '--inspect', watch && '--watch', release && '--release',
+                       open && '--open', output !== null && '--output', mode !== null && '--mode']
+            .filter((f): f is string => Boolean(f));
+        if (clash.length)
+            throw new ExitError(`Error: --preview-cover cannot be combined with ${clash.join(', ')}\n`, 2);
+    }
+
     // Validated as a whole string, not by what `parseInt` can salvage from its
     // front: `--dpi 300abc` used to silently become 300, and `--dpi 1e3` 1.
     let dpi: number | null = null;
@@ -579,7 +604,8 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
 
     return { inputFile: input, stylesheetPath: stylesheet ?? null, theme, mode, output,
              dpi, quiet, open, noBump, release, noRevisionBump, setup: false, checkSetup: false, json, watch,
-             dryRun, clearCache: false, strict, inspect, releaseNote, themePaths,
+             dryRun, clearCache: false, strict, inspect, previewCover, remoteImages: !noRemoteImages,
+             releaseNote, themePaths,
              pdfVariant: pdfVariantRaw,
              infographicIcons: infographicIconsRaw as InfographicIconProvider | null };
 }

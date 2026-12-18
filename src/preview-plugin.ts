@@ -60,6 +60,13 @@ export interface PreviewSelectOptions {
     forcedTheme?: string | null;
     /** `EXPORT_THEME` — loses to the document. */
     envTheme?: string | null;
+    /**
+     * What the exporter itself resolved for this document, project defaults
+     * included (`--preview-cover` reports it). Given, it replaces the
+     * precedence chain above, so the body previews in the theme and style the
+     * cover and the PDF use. `style` is null for no named style.
+     */
+    resolved?: { theme: string; style: string | null } | null;
 }
 
 /** The stylesheet chosen for one document. */
@@ -80,6 +87,15 @@ export const PREVIEW_OPEN = '<div id="pme-preview"><div class="pme-body"><div cl
 
 /** Closes {@link PREVIEW_OPEN}. */
 export const PREVIEW_CLOSE = '</div></div></div>';
+
+/**
+ * Closes and reopens the body and content levels of {@link PREVIEW_OPEN},
+ * leaving only the scope open. Content written in between, the cover, sits in
+ * the scope but outside the body, where the body's own rules (`img` sizing,
+ * heading margins) cannot reach it.
+ */
+export const PREVIEW_BODY_CLOSE = '</div></div>';
+export const PREVIEW_BODY_OPEN = '<div class="pme-body"><div class="pme-content">';
 
 /**
  * The document's YAML frontmatter block, or null when it has none.
@@ -163,7 +179,8 @@ export function selectPreview(
     if (block === null) return null;
     if (declaresNoPreviewKey(block)) return null;
 
-    const wanted = present(options.forcedTheme)
+    const wanted = present(options.resolved?.theme)
+        ?? present(options.forcedTheme)
         ?? frontmatterScalar(block, 'Theme')
         ?? present(options.envTheme)
         ?? index.defaultTheme;
@@ -171,7 +188,7 @@ export function selectPreview(
     const theme = key && Object.prototype.hasOwnProperty.call(index.themes, key) ? index.themes[key] : null;
     if (!key || !theme) return null;
 
-    const style = frontmatterScalar(block, 'Style');
+    const style = options.resolved ? present(options.resolved.style) : frontmatterScalar(block, 'Style');
     if (!style) return { theme: key, file: theme.base };
     return { theme: key, file: own(theme.styles, style.toLowerCase()) ?? theme.unknown };
 }

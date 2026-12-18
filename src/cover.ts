@@ -2,11 +2,11 @@ import * as fs from 'fs';
 import * as path from 'path';
 import sharp from 'sharp';
 import { getActiveTheme, resolveStyle, resolveLogoPath, resolveColorValue } from './theme';
-import { fetchRemote, fetchAsBase64 } from './fetch';
+import { fetchRemote, fetchAsBase64, fetchPreviewImage } from './fetch';
 import { escHtml } from './frontmatter';
 import { loadCssTemplate } from './css';
 import { loadHtmlTemplate } from './html';
-import { log } from './logger';
+import { log, logNotice } from './logger';
 import { ExitError } from './errors';
 import type {
     FrontmatterData,
@@ -74,9 +74,11 @@ export function validateDocumentColors(
  * resolving paths and reporting sizes the same way by coincidence rather than by
  * construction.
  */
-async function loadImageBuffer(source: string, what: string): Promise<Buffer> {
-    const buffer = (source.startsWith('http://') || source.startsWith('https://'))
-        ? (await fetchRemote(source)).buffer
+async function loadImageBuffer(source: string, what: string, preview?: CoverPreviewOptions): Promise<Buffer> {
+    const remote = source.startsWith('http://') || source.startsWith('https://');
+    if (remote && preview) assertPreviewMayFetch(source, preview);
+    const buffer = remote
+        ? (preview ? await fetchPreviewImage(source, preview.maxPx) : await fetchRemote(source)).buffer
         : fs.readFileSync(path.isAbsolute(source) ? source : path.resolve(source));
     log(`  ${what} input:  ${(buffer.length / 1024).toFixed(0)} KB`);
     return buffer;
@@ -87,6 +89,62 @@ async function loadImageBuffer(source: string, what: string): Promise<Buffer> {
 const COVER_MAX_PX = 2400;
 
 /**
+ * Building the cover for the live preview rather than for print.
+ *
+ * The whole cover travels in every preview update while the author types, so
+ * the photo is capped for a screen: 1200 px at quality 80 kept the update cost
+ * at 5-15 ms over a cover-less preview on the 786 KB worst case (ADR 0001).
+ */
+export interface CoverPreviewOptions {
+    /** Long-edge cap for the cover photo and any remote image, in px. */
+    maxPx: number;
+    /** JPEG quality of the cover photo. */
+    quality: number;
+    /** Whether remote images are fetched at all; off, each gets a placeholder. */
+    remoteImages: boolean;
+}
+
+export const PREVIEW_COVER_IMAGE: Omit<CoverPreviewOptions, 'remoteImages'> = { maxPx: 1200, quality: 80 };
+
+/** A remote image the preview declined to fetch, by policy rather than by failure. */
+class PreviewImageSkipped extends Error {}
+
+/**
+ * Refuses, before any request, what the preview will not fetch: anything while
+ * remote images are off, and `http:` always, which the preview's Strict
+ * security level would block and a `data:` URL must not smuggle past it.
+ */
+function assertPreviewMayFetch(source: string, preview: CoverPreviewOptions): void {
+    if (!preview.remoteImages)
+        throw new PreviewImageSkipped(`remote images are off in the preview: ${source}`);
+    if (source.startsWith('http://'))
+        throw new PreviewImageSkipped(`the preview shows HTTPS images only: ${source}`);
+}
+
+/** A neutral box standing in for a remote image the preview did not fetch. */
+const PREVIEW_PLACEHOLDER = `data:image/svg+xml;base64,${Buffer.from(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100" viewBox="0 0 300 100">'
+    + '<rect width="300" height="100" rx="6" fill="#888" fill-opacity="0.35"/></svg>').toString('base64')}`;
+
+/**
+ * A cover asset as a `data:` URL. For the preview, a remote one goes through
+ * `fetchPreviewImage` and a declined one becomes the placeholder.
+ */
+async function loadCoverAsset(source: string, preview?: CoverPreviewOptions): Promise<string> {
+    const remote = source.startsWith('http://') || source.startsWith('https://');
+    if (!remote || !preview) return fetchAsBase64(source);
+    try {
+        assertPreviewMayFetch(source, preview);
+    } catch (err: unknown) {
+        if (!(err instanceof PreviewImageSkipped)) throw err;
+        logNotice(`Cover logo not shown: ${err.message}`);
+        return PREVIEW_PLACEHOLDER;
+    }
+    const { buffer, mimeType } = await fetchPreviewImage(source, preview.maxPx);
+    return `data:${mimeType};base64,${buffer.toString('base64')}`;
+}
+
+/**
  * Fetches the cover photo and returns it as a single resized (never cropped)
  * data URL. Every cover layout frames the same image with CSS — full-bleed
  * themes layer their shapes over `background-size: cover`, box layouts paint it
@@ -94,17 +152,19 @@ const COVER_MAX_PX = 2400;
  * photos) — so one image serves them all. The horizontal focal point is applied
  * at render time via the `--cover-photo-pos-x` custom property, not by cropping.
  */
-async function fetchCoverImage(source: string): Promise<string> {
-    const buffer = await loadImageBuffer(source, 'Cover image');
+async function fetchCoverImage(source: string, preview?: CoverPreviewOptions): Promise<string> {
+    const maxPx = preview?.maxPx ?? COVER_MAX_PX;
+    const quality = preview?.quality ?? 90;
+    const buffer = await loadImageBuffer(source, 'Cover image', preview);
     const image = sharp(buffer);
     const { width, height } = await image.metadata();
     if (!width || !height) throw new Error('Could not read image dimensions');
 
-    const scale   = Math.min(1, COVER_MAX_PX / Math.max(width, height));
+    const scale   = Math.min(1, maxPx / Math.max(width, height));
     const { data } = await image
         .resize(Math.round(width * scale), Math.round(height * scale), { fit: 'fill' })
         .flatten({ background: '#ffffff' }) // JPEG has no alpha; default flatten is black
-        .jpeg({ quality: 90 })
+        .jpeg({ quality })
         .toBuffer({ resolveWithObject: true });
     log(`  Cover image output: ${(data.length / 1024).toFixed(0)} KB`);
     return `data:image/jpeg;base64,${data.toString('base64')}`;
@@ -194,7 +254,7 @@ function splitTitle(title: string): { main: string; subtitle: string } {
 
 export async function buildCoverPage({ title, documentInfo = [], revisions, revisionsVisible = 0, coverLogo, style, baseDir = '',
                                        coverSlogan = null, coverAddress = null, coverFooterLogo = null,
-                                       coverTitleColor = null, deps }: {
+                                       coverTitleColor = null, deps, preview }: {
     title: string;
     documentInfo?: DocumentInfoEntry[];
     revisions?: RevisionEntry[] | null;
@@ -212,6 +272,12 @@ export async function buildCoverPage({ title, documentInfo = [], revisions, revi
     coverFooterLogo?: Override;
     /** Accumulator for the local files this cover reads; see `noteDependency`. */
     deps?: Set<string>;
+    /**
+     * Build for the live preview instead of print: a screen-capped photo, the
+     * preview's rules for remote images, and full-bleed backgrounds painted on
+     * the element, since a browser ignores `@page cover`.
+     */
+    preview?: CoverPreviewOptions;
 }): Promise<CoverPage | null> {
     if (!style) return null;
 
@@ -236,10 +302,16 @@ export async function buildCoverPage({ title, documentInfo = [], revisions, revi
             try {
                 log(`Fetching cover background: ${resolvedImageSource}`);
                 noteDependency(resolvedImageSource, deps);
-                const dataUrl = await fetchCoverImage(resolvedImageSource);
+                const dataUrl = await fetchCoverImage(resolvedImageSource, preview);
                 log('Cover background loaded');
                 return dataUrl;
             } catch (err: unknown) {
+                // A policy, not a problem with the document: the theme's own
+                // backdrop shows instead, and --strict has nothing to judge.
+                if (err instanceof PreviewImageSkipped) {
+                    logNotice(`Cover background not shown: ${err.message}`);
+                    return null;
+                }
                 log(`WARNING: Failed to load cover background: ${err instanceof Error ? err.message : String(err)}`);
                 return null;
             }
@@ -284,7 +356,7 @@ export async function buildCoverPage({ title, documentInfo = [], revisions, revi
                     : coverLogo.path;
                 log(`Fetching cover logo: ${logoPath}`);
                 noteDependency(logoPath, deps);
-                const b64 = await fetchAsBase64(logoPath);
+                const b64 = await loadCoverAsset(logoPath, preview);
                 log('Cover logo loaded');
                 return b64;
             } catch (err: unknown) {
@@ -301,7 +373,7 @@ export async function buildCoverPage({ title, documentInfo = [], revisions, revi
             `<span class="cover-info-value">${escHtml(value)}</span>`,
         ).join('\n');
 
-    const coverCss = buildCoverCss(coverImage ?? null, gradient, position, titleColor);
+    const coverCss = buildCoverCss(coverImage ?? null, gradient, position, titleColor, Boolean(preview));
 
     const revisionTableHtml = buildRevisionTable(revisions, revisionsVisible) ?? '';
 
@@ -350,6 +422,7 @@ function buildCoverCss(
     gradient: string | null,
     position: number,
     titleColor?: string | null,
+    forScreen = false,
 ): string {
     const photo   = bgDataUrl ? `url('${bgDataUrl}')` : 'none';
     // Element-based covers can choose a direction for the standard colour wash.
@@ -403,11 +476,17 @@ function buildCoverCss(
     //
     // `body { margin: 0 }` removes the UA default 8px body margin so the cover
     // reaches the page edges (else an opaque body colour bleeds along top/left).
+    //
+    // For a screen (`forScreen`, the live preview) there is no `@page cover` at
+    // all, so a full-bleed theme always needs the element copy, and it refers to
+    // the photo through `--cover-photo` instead of repeating it: the preview
+    // sends the whole cover with every update while the author types, and a
+    // second copy of the photo doubled that. The body is someone else's page there.
     const theme        = getActiveTheme();
     const coverCssFile = theme.coverCssFile;
     const coverCssSource = fs.readFileSync(coverCssFile, 'utf8');
     const fullBleed    = coverCssSource.includes('{{PAGE_BG}}');
-    const needsElementCopy = fullBleed && Boolean(theme.background);
+    const needsElementCopy = fullBleed && (forScreen || Boolean(theme.background));
     // WeasyPrint versions in the wild differ in how reliably they retain an
     // image referenced through a custom property when another custom property
     // changes. Platen deliberately uses those properties for its cover layers,
@@ -420,11 +499,14 @@ function buildCoverCss(
     const literalGradient = overlayAngle && gradient
         ? gradient.replace(/^linear-gradient\([^,]+,/, `linear-gradient(${overlayAngle},`)
         : gradient;
-    const literalElementBg = platenLayeredCover && (bgDataUrl || gradient)
+    const literalElementBg = !forScreen && platenLayeredCover && (bgDataUrl || gradient)
         ? ` background-image: ${literalGradient ?? 'none'}, ${photo}; background-size: cover; background-position: ${posX} center;`
         : '';
+    const elementBg = forScreen && (bgDataUrl || gradient)
+        ? `background-image: ${gradient ? `${gradient}, ` : ''}var(--cover-photo); background-size: cover; background-position: ${posX} center;`
+        : pageBg;
     const coverPageDecl = needsElementCopy
-        ? `${coverVars} ${pageBg}${literalElementBg}`
+        ? `${coverVars} ${elementBg}${literalElementBg}`
         : `${coverVars}${literalElementBg}`;
 
     // Themes draw the title's rule very differently — a bottom border, a full
@@ -437,7 +519,7 @@ function buildCoverCss(
     const titleVar = titleColor ? ` --cover-title-color: ${titleColor};` : '';
 
     return loadCssTemplate(coverCssFile, { PAGE_BG: pageBg }) +
-        `\n<style>body { margin: 0; } .cover-page { ${coverPageDecl}${titleVar} }</style>`;
+        `\n<style>${forScreen ? '' : 'body { margin: 0; } '}.cover-page { ${coverPageDecl}${titleVar} }</style>`;
 }
 
 // ── HTML export banner ────────────────────────────────────────────────────────

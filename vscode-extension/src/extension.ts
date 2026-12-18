@@ -15,8 +15,9 @@ import {
     mcpServerScript, mcpServerEnv,
     nodeRuntime, type NodeRuntime, needsHomebrewFirst, BREW_CANDIDATES,
     HOMEBREW_INSTALL_COMMAND, HOMEBREW_MISSING_MESSAGE,
+    wantsCoverBuild, coverKey, frontmatterBlock, previewCoverArgs, parseCoverOutput, type CoverInputs,
 } from './core';
-import { loadPreviewKit, previewMarkdownItPlugin, type PreviewHost, type PreviewKit } from './preview';
+import { loadPreviewKit, previewMarkdownItPlugin, type PreviewCover, type PreviewHost, type PreviewKit } from './preview';
 import { newDocument, frontmatterWizard, type WizardHost } from './wizard';
 import { registerFrontmatterCompletion, clearCompletionCache } from './completion';
 
@@ -171,6 +172,11 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
             } else if (e.affectsConfiguration('platenMarkdownExport.theme')) {
                 void refreshMarkdownPreviews();
             }
+            // Every input a cover is built from; rebuilt for the open documents.
+            if (['themePaths', 'cliPath', 'nodePath', 'env', 'theme', 'preview.enabled', 'preview.cover',
+                 'preview.coverRemoteImages'].some(k => e.affectsConfiguration(`platenMarkdownExport.${k}`))) {
+                rebuildAllCovers(context);
+            }
         }),
     );
     refreshStatusForActiveEditor();
@@ -183,6 +189,16 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     // replaces it in the background, since themes may have changed in between.
     previewKit = loadPreviewKit(previewKitDir(context));
     void refreshPreviewKit(context);
+
+    // The cover at the top of the preview: built by the CLI from the editor's
+    // text whenever the frontmatter changes, and whenever a file it read does.
+    context.subscriptions.push(
+        vscode.workspace.onDidOpenTextDocument(doc => scheduleCover(context, doc)),
+        vscode.workspace.onDidChangeTextDocument(e => scheduleCover(context, e.document)),
+        vscode.workspace.onDidCloseTextDocument(doc => forgetCover(doc.uri.toString())),
+        { dispose: () => { for (const id of [...covers.keys()]) forgetCover(id); } },
+    );
+    for (const doc of vscode.workspace.textDocuments) scheduleCover(context, doc);
 
     return {
         extendMarkdownIt(md: MarkdownIt): MarkdownIt {
@@ -212,7 +228,184 @@ const previewHost: PreviewHost = {
     enabled: () => vscode.workspace.getConfiguration('platenMarkdownExport').get<boolean>('preview.enabled') !== false,
     forcedTheme: () => (vscode.workspace.getConfiguration('platenMarkdownExport').get<string>('theme') || '').trim() || null,
     envTheme: () => buildEnv().EXPORT_THEME ?? null,
+    coverEnabled: () => coversOn(),
+    cover: (document) => covers.get(document)?.entry ?? null,
+    coverResolved: (source) => {
+        const frontmatter = frontmatterBlock(source);
+        if (frontmatter === null) return null;
+        for (const state of covers.values()) {
+            const entry = state.entry;
+            if (state.frontmatter === frontmatter && entry && !('error' in entry)) {
+                return { theme: entry.theme, style: entry.style };
+            }
+        }
+        return null;
+    },
 };
+
+// ── The cover in the preview ──────────────────────────────────────────────────
+
+/** One document's cover: the last build, and the build that may be running. */
+interface CoverState {
+    /** The inputs the last finished build used; null forces the next one. */
+    key: string | null;
+    /** Shown until a newer build lands, so the cover does not blink while typing. */
+    entry: PreviewCover | null;
+    deps: string[];
+    /** The frontmatter the entry was built from, for `coverResolved`. */
+    frontmatter: string | null;
+    running: boolean;
+    again: boolean;
+    timer?: NodeJS.Timeout;
+}
+
+/** By document URI. */
+const covers = new Map<string, CoverState>();
+
+/** One watcher per file a cover read, and the documents whose cover read it. */
+const coverWatchers = new Map<string, { watcher: vscode.Disposable; documents: Set<string> }>();
+
+/** Said once per session: a CLI from before `--preview-cover` shows no cover. */
+let coverUnsupportedLogged = false;
+
+function coversOn(): boolean {
+    const config = vscode.workspace.getConfiguration('platenMarkdownExport');
+    return config.get<boolean>('preview.enabled') !== false && config.get<boolean>('preview.cover') !== false;
+}
+
+function coverInputs(doc: vscode.TextDocument): CoverInputs {
+    const config = vscode.workspace.getConfiguration('platenMarkdownExport');
+    return {
+        text: doc.getText(),
+        forcedTheme: previewHost.forcedTheme(),
+        envTheme: previewHost.envTheme(),
+        themePaths: readSettings().themePaths ?? [],
+        remoteImages: config.get<boolean>('preview.coverRemoteImages') !== false,
+    };
+}
+
+/**
+ * Schedules a cover build for a document whose cover inputs changed, debounced
+ * so a burst of typing starts one process. `force` rebuilds with unchanged
+ * inputs: a file the cover read has changed.
+ */
+function scheduleCover(context: vscode.ExtensionContext, doc: vscode.TextDocument, force = false): void {
+    if (doc.languageId !== 'markdown' || doc.uri.scheme !== 'file') return;
+    const id = doc.uri.toString();
+    if (!coversOn() || !wantsCoverBuild(doc.getText())) {
+        if (covers.has(id)) { forgetCover(id); void refreshMarkdownPreviews(); }
+        return;
+    }
+    const state = covers.get(id) ?? { key: null, entry: null, deps: [], frontmatter: null, running: false, again: false };
+    covers.set(id, state);
+    if (force) state.key = null;
+    else if (state.key === coverKey(coverInputs(doc))) return;
+    clearTimeout(state.timer);
+    state.timer = setTimeout(() => void runCover(context, doc), 300);
+}
+
+function rebuildAllCovers(context: vscode.ExtensionContext): void {
+    for (const doc of vscode.workspace.textDocuments) scheduleCover(context, doc, true);
+    void refreshMarkdownPreviews();
+}
+
+/** At most one build per document; a change while it runs gets one more after it. */
+async function runCover(context: vscode.ExtensionContext, doc: vscode.TextDocument): Promise<void> {
+    const id = doc.uri.toString();
+    const state = covers.get(id);
+    if (!state) return;
+    if (state.running) { state.again = true; return; }
+    state.running = true;
+    try {
+        do {
+            state.again = false;
+            await buildCover(context, doc, state);
+        } while (state.again && covers.get(id) === state);
+    } finally {
+        state.running = false;
+    }
+}
+
+async function buildCover(context: vscode.ExtensionContext, doc: vscode.TextDocument, state: CoverState): Promise<void> {
+    const inputs = coverInputs(doc);
+    const key = coverKey(inputs);
+    if (state.key === key) return;
+    const cli = resolveCli(context, doc.uri);
+    if (!cli) return;
+
+    const cwd = (vscode.workspace.getWorkspaceFolder(doc.uri) ?? vscode.workspace.workspaceFolders?.[0])?.uri.fsPath;
+    const { code, stdout, stderr } = await captureCli(cli.command,
+        previewCoverArgs(cli.baseArgs, inputs, doc.uri.fsPath), cwd, inputs.text);
+    const id = doc.uri.toString();
+    if (covers.get(id) !== state) return; // closed, or the setting went off, meanwhile
+
+    const name = path.basename(doc.uri.fsPath);
+    const outcome = parseCoverOutput(code, stdout, stderr);
+    state.key = key;
+    state.frontmatter = frontmatterBlock(inputs.text);
+    if (outcome.ok) {
+        const { theme, style, html, css, deps } = outcome.cover;
+        state.entry = { theme, style, html, css };
+        watchCoverDeps(context, id, deps);
+        // Warnings and notices: a cover image that could not be read, say.
+        if (stderr.trim()) output.appendLine(`[cover] ${name}:\n${stderr.trim()}`);
+    } else if (outcome.unsupported) {
+        state.entry = null;
+        if (!coverUnsupportedLogged) {
+            coverUnsupportedLogged = true;
+            output.appendLine(`[cover] This CLI cannot build preview covers (${outcome.reason}); update it to show the cover.`);
+        }
+    } else {
+        state.entry = { error: outcome.reason };
+        output.appendLine(`[cover] ${name}: could not build the cover.\n${(stderr || stdout).trim()}`);
+    }
+    await refreshMarkdownPreviews();
+}
+
+/** Points the file watchers at what this document's cover read last. */
+function watchCoverDeps(context: vscode.ExtensionContext, id: string, deps: readonly string[]): void {
+    const state = covers.get(id);
+    if (!state) return;
+    for (const dep of state.deps) unwatchCoverDep(dep, id);
+    state.deps = [...deps];
+    for (const dep of deps) {
+        let entry = coverWatchers.get(dep);
+        if (!entry) {
+            const watcher = vscode.workspace.createFileSystemWatcher(
+                new vscode.RelativePattern(vscode.Uri.file(path.dirname(dep)), path.basename(dep)));
+            const documents = new Set<string>();
+            const changed = () => {
+                for (const doc of vscode.workspace.textDocuments) {
+                    if (documents.has(doc.uri.toString())) scheduleCover(context, doc, true);
+                }
+            };
+            watcher.onDidChange(changed);
+            watcher.onDidCreate(changed);
+            watcher.onDidDelete(changed);
+            entry = { watcher, documents };
+            coverWatchers.set(dep, entry);
+        }
+        entry.documents.add(id);
+    }
+}
+
+function unwatchCoverDep(dep: string, id: string): void {
+    const entry = coverWatchers.get(dep);
+    if (!entry) return;
+    entry.documents.delete(id);
+    if (entry.documents.size === 0) {
+        entry.watcher.dispose();
+        coverWatchers.delete(dep);
+    }
+}
+
+function forgetCover(id: string): void {
+    const state = covers.get(id);
+    if (!state) return;
+    clearTimeout(state.timer);
+    for (const dep of state.deps) unwatchCoverDep(dep, id);
+    covers.delete(id);
+}
 
 /** What the new-document and frontmatter wizards (wizard.ts) need from the extension. */
 function wizardHost(context: vscode.ExtensionContext): WizardHost {
@@ -1310,12 +1503,18 @@ async function queryCli(command: string, args: string[], cwd?: string): Promise<
  * overwrite a file is worth reading, and "the query failed" is not. `code` is
  * null when the process could not be started at all.
  */
-function captureCli(command: string, args: string[], cwd?: string):
+function captureCli(command: string, args: string[], cwd?: string, input?: string):
     Promise<{ code: number | null; stdout: string; stderr: string }> {
     return new Promise((resolve) => {
         let stdout = '';
         let stderr = '';
         const child = spawn(command, args, { cwd, env: buildEnv(command) });
+        if (input !== undefined) {
+            // A CLI that exits before reading it closes the pipe; that is its
+            // exit code's story to tell, not an unhandled EPIPE.
+            child.stdin.on('error', () => undefined);
+            child.stdin.end(input);
+        }
         child.stdout.on('data', (d: Buffer) => { stdout += d.toString(); });
         child.stderr.on('data', (d: Buffer) => { stderr += d.toString(); });
         child.on('error', (err: Error) => {
@@ -1545,3 +1744,4 @@ function registerMcpServer(context: vscode.ExtensionContext): void {
         vscode.workspace.onDidChangeWorkspaceFolders(() => changed.fire()),
     );
 }
+

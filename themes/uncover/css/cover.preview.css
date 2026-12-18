@@ -1,0 +1,7 @@
+/* Preview only (cover.preview.css): rules for where Chromium lays out this
+   cover differently from WeasyPrint, so the live preview shows what the PDF
+   shows. The PDF never reads this file.
+
+   WeasyPrint draws neither crosshair rule (empty, absolutely positioned spans);
+   Chromium draws both, a stray vertical line through the dark top half. */
+.cover-l2-cross { display: none; }

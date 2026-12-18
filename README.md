@@ -62,6 +62,8 @@ platen-markdown-export --theme acme document.md             # use the themes/acm
 | `--theme-path <dir>`           | Extra folder to search for themes, each holding one directory per theme. Repeatable; a value may itself be a `PATH`-style list. An external theme shadows a built-in one of the same name |
 | `--release-note <text>`        | Sets the `Remarks` of the revision being released — the current last `Revisions` row, describing the work being signed off. Only with `--release` |
 | `--inspect`                    | Print the document's resolved frontmatter as JSON and exit. Reads the document; renders nothing, writes nothing |
+| `--preview-cover`              | Print the document's cover for a live preview as JSON and exit. Reads the document's current text on **stdin**; the file path only locates its assets, project defaults and theme. Writes nothing. See [Live preview in your theme](#live-preview-in-your-theme) |
+| `--no-remote-images`           | With `--preview-cover`: fetch no remote image; each gets a neutral placeholder |
 | `--answers <file.json>`        | With `--init`: fill the scaffold in from a JSON object instead of the placeholders |
 | `--frontmatter-schema`         | Print a JSON Schema of every frontmatter key and exit, for an editor or CI validator (also shipped as `schema/frontmatter.schema.json`) |
 | `--json`                       | With `--list-themes` / `--list-styles` / `--check-setup`: print JSON instead of the human listing |
@@ -95,7 +97,7 @@ deliverables, which has no way to notice. The output is still written under
 `--strict`; the exit code is what refuses it, because seeing the broken artifact
 is usually how you work out what the warning meant.
 
-**Modes:** `pdf` exports a PDF, `html` exports a standalone self-contained HTML file (banner instead of cover page), `debug` is `pdf` but keeps the intermediate `_tmp-<pid>.html` for inspection.
+**Modes:** `pdf` exports a PDF, `html` exports a standalone self-contained HTML file (banner instead of cover page; `Cover Page: false` governs the PDF cover only, and the banner ignoring it is intended), `debug` is `pdf` but keeps the intermediate `_tmp-<pid>.html` for inspection.
 
 The HTML export adapts to the OS theme via `prefers-color-scheme: dark` — surfaces, code, tables, alerts and admonitions restyle for dark mode. The PDF is always light.
 
@@ -289,8 +291,27 @@ Which stylesheet a document gets follows the export exactly:
   default palette, as the export does. An inline `Style:` mapping (`Color:` …) is
   previewed with the theme's base stylesheet.
 
-What a preview cannot show stays export-only: pages and page breaks, the cover and
-revision table, running headers and footers, TOC page numbers, and anything the
+**The cover** shows at the top of VS Code's built-in preview, as the PDF will show
+it, for a document whose `Mode` includes `pdf` and whose `Cover Page` is not
+`false`. An html-only document shows nothing there: the HTML export's banner is not
+previewed. The extension asks the CLI for it with `--preview-cover`, sending the
+editor's unsaved text, and rebuilds it as you edit the frontmatter or any file the
+cover reads (the photo, a logo, the theme's cover template, a project defaults
+file). It is built with your project defaults, and the preview's body then uses the
+theme and style the cover resolved, so both agree with the PDF. The sheet scales to
+the pane's width, never past its paper size. While it builds, nothing shows in its
+place; if it cannot be built, a one-line box says why, with the details in the
+extension's output channel. Remote images are fetched for it over HTTPS only, kept
+only if they decode as an image, never written to disk, and can be turned off
+(`preview.coverRemoteImages`); `preview.cover` turns the cover off altogether.
+Markdown Preview Enhanced gets no cover: its sandbox cannot run the CLI.
+
+```sh
+platen-markdown-export --preview-cover report.md < report.md                  # {"schema":1,"theme":…,"html":…,"css":…,"deps":[…]}
+```
+
+What a preview cannot show stays export-only: pages and page breaks, running
+headers and footers, TOC page numbers, and anything the
 export *draws* rather than styles — Mermaid, Graphviz, draw.io and infographic
 rendering, captions, `[!include]`, code-line highlighting. Code blocks keep the
 previewer's own syntax colours where it uses its own highlighter (MPE uses Prism).

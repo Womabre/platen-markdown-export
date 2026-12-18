@@ -66,3 +66,16 @@ Selection mirrors `resolveThemeName` and `resolveThemeDir` aliasing. It themes o
 - Contributes `markdown.markdownItPlugins`.
 - Regenerates the kit in `globalStorage` on activation and when the theme-path, CLI or env settings change.
 - Re-resolves the stylesheet at render time, because VS Code caches tokens per document. `markdown.preview.refresh` clears that cache.
+
+## The cover (Layer 2, `preview-cover.ts`, ADR 0001)
+
+The kit carries the look of the text. The cover is built per document, on request:
+
+- `--preview-cover <doc>` reads the editor's text on stdin, runs the export's own frontmatter, project defaults, theme and style resolution, and `buildCoverPage` with `preview` options, and prints `{ schema, theme, style, html, css, deps }`. It writes nothing and opens no source handle.
+- **Screen mode in `cover.ts`.** The photo is capped at 1200 px, quality 80 (`PREVIEW_COVER_IMAGE`). A full-bleed theme paints its photo on the element, since a browser has no `@page cover`, and refers to it through `--cover-photo` rather than repeating it: the whole cover travels in every preview update while the author types.
+- **Remote images** go through `fetchPreviewImage` (`fetch.ts`): `fetchRemote`'s guards plus HTTPS only, 5 s, 10 MB, and a body that must decode as an image (raster re-encoded by sharp, SVG passed). Refused or switched off, a cover logo becomes a neutral placeholder and the photo is left out; neither is a WARNING.
+- **The CSS** is `scopeForPreview`'d, plus the document's palette and `Style` override scoped to `#pme-preview > .pme-cover` (the kit knows only named styles), plus the theme's optional `cover.preview.css`. `data:` SVGs sized `100%` get their viewBox size, which Chromium needs and WeasyPrint does not.
+- **The extension** (`extension.ts`) keeps one cover per document, keyed by `coverKey` (`core.ts`: the frontmatter, the `theme` setting, `EXPORT_THEME`, theme paths, the remote-images setting), debounced, one build in flight per document. The previous cover stays shown while a newer one builds. A `FileSystemWatcher` per reported dependency forces a rebuild.
+- **The plugin** inserts a cover token after the open token, carrying the frontmatter's `map` for scroll sync, and renders the cover between `PREVIEW_BODY_CLOSE` and `PREVIEW_BODY_OPEN`: inside the scope, outside the body, where the body's own rules (`img` sizing above all) cannot reach it. A kit without those two exports shows no cover.
+- **Parse knows no document; render does.** VS Code caches tokens per document and tokenizes with `currentDocument: undefined`; only the renderer's `env` names the document. So the cover token carries no document, and the renderer looks the cover up by `env.currentDocument`. The body's `resolved` theme and style are chosen at parse time, so the host matches them by the source's frontmatter (`coverResolved`). The first build missed this: a fake markdown-it that passed `env` to parse hid it, and the tests now model the split.
+- **An unthemed document still shows a failure.** An unknown theme leaves the kit nothing to wrap, so the core rule puts a bare cover token first; it renders only a failure box, styled inline.
