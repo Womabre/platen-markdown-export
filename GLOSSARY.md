@@ -37,3 +37,17 @@ _Avoid_: revision date update
 **Release**:
 The deliberate act of signing off the current revision of a document whose Status says it is released: the release note is recorded on the last revision row, a new revision row is appended, the document's revision moves on to it, and the Status returns to work in progress.
 _Avoid_: bump, revision bump (for the whole act)
+
+### What an export shows
+
+**Cover**:
+The branded first page of a PDF export: the document's title and details set over the theme's photo and logos, in the theme's cover layout.
+_Avoid_: cover page (for the concept; `Cover Page` is the frontmatter key), title page
+
+**Banner**:
+The branded header at the top of an HTML export: a screen-sized strip with the title, document details and logos. It is not the cover: it does not use the theme's cover layout, and a document without a cover still gets one.
+_Avoid_: hero, HTML cover
+
+**Preview**:
+The live view of a source document inside the editor, styled by the document's theme while the author types. It shows how the document looks without running an export.
+_Avoid_: live export, HTML preview
