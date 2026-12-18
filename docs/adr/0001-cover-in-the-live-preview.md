@@ -1,5 +1,5 @@
 ---
-Status: proposed
+Status: accepted
 ---
 
 # The cover in the live preview
@@ -14,10 +14,11 @@ The VS Code preview showed only the look of the text ("Layer 1"); the cover stay
 
 ## Consequences
 
-- Status stays `proposed` until a prototype in real VS Code shows the update cost while typing and the scale-to-width rule are acceptable.
+- Accepted after a prototype in real VS Code (2026-12-18): the cover adds 5-15 ms to a preview update while typing, scales to the pane's width, and renders in all 13 themes.
 - The preview's documented promise changes: the README's export-only list, the `preview.enabled` description and the "Layer 1" comment in `src/preview-kit.ts` must say the cover is shown.
 - The preview shows the cover only for documents whose Mode includes `pdf` and whose `Cover Page` is not false; an html-only document gets no banner in the preview.
 - The cover is built with the project's frontmatter defaults, and the preview body takes the theme the cover resolved, so the preview agrees with the PDF.
 - Remote cover images are fetched for the preview through the same guarded fetch the export uses, tightened for the preview: HTTPS only (the preview's Strict CSP blocks `http:`, and inlining must not bypass it), the response must decode as an image, shorter timeout and size cap, kept in memory only, and a setting to turn remote fetching off.
 - Markdown Preview Enhanced does not get the cover: its sandbox has no filesystem or process to build one.
 - Paged-only cover CSS (`@page`, fixed A4 box, full-bleed photos painted on the page) needs a screen translation per theme.
+- WeasyPrint and Chromium sometimes lay out the same cover CSS differently, so a theme may need preview-only cover rules to match its PDF.
