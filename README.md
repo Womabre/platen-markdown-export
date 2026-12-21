@@ -102,6 +102,7 @@ platen-markdown-export --theme acme document.md             # use the themes/acm
 | `--strict`                     | Exit 6 if the run raised any warning (missing image, unresolved include, font that failed to fetch)         |
 | `--lint`                       | Check the document's structure and report, without rendering a diagram or writing anything. See [Linting a document](#linting-a-document) |
 | `--lint-skip <rules>`          | With `--lint`: rules to leave out, comma-separated |
+| `--diff <ref\|file>`           | Export a redline against an earlier version of the document: a git ref or a file. See [Redline between revisions](#document-control) |
 | `--init-theme <dir>`           | Create a new theme in `<dir>`: a working copy of the default theme with a sample document and a README. See [Themes](#themes) |
 | `--theme-path <dir>`           | Extra folder to search for themes, each holding one directory per theme. Repeatable; a value may itself be a `PATH`-style list. An external theme shadows a built-in one of the same name |
 | `--release-note <text>`        | Sets the `Remarks` of the revision being released — the current last `Revisions` row, describing the work being signed off. Only with `--release` |
@@ -474,6 +475,27 @@ The export renders them as a table with a fourth, empty column to sign in. It st
 **Document register.** A binder is a document that mostly includes other documents. `Document Register: true` adds a table directly after its table of contents with one row per document included whole: its title, revision, status and date, each read from that document's own frontmatter at export time. The revision follows the same rule as everywhere else (`Document Info.Revision`, then the newest `Revisions` row); the date is that of the newest revision when the document keeps a history. A document with no `Title` is listed by its first heading. Excerpts (`#L…`), files quoted as code and data files are not documents and are not listed, and neither is a document that an included document includes: it is part of that document.
 
 Both blocks appear in the PDF and the HTML export. The VS Code live preview does not show them.
+
+**Redline between revisions.** `--diff` exports the document with what changed since an earlier version drawn on it. The earlier version is a file (an old copy kept beside the document) or a git ref, the document as it was in that commit, tag or branch:
+
+```sh
+platen-markdown-export --diff HEAD~1 spec.md          # against the previous commit
+platen-markdown-export --diff v1.2 --mode pdf spec.md # against a tag
+platen-markdown-export --diff spec-rev1.md spec.md    # against a file
+```
+
+Inserted text is green and underlined, deleted text red and struck through, and every block that was added, removed or changed has a bar in the margin: green, red or amber. A legend at the top gives the three counts and what the document was compared with, in the document's `Lang`. Paragraphs are compared word by word, tables row by row and lists item by item. A code block, a formula, a diagram or an image cannot carry marks inside it, so the old one is shown as removed and the new one as added.
+
+The redline is written beside the ordinary output as `<name>_Rev<r>_redline.<ext>`, so it never replaces the document it is a picture of; `--output` names the file instead. A redline run never writes the source document, with or without `--no-bump`, and `--diff` cannot be combined with `--release`, `--watch` or `--inspect`. With `--strict`, a warning still refuses the export.
+
+What a redline does not show:
+
+- **Frontmatter.** Only the body is compared. The cover, the revision table and the header are those of the current version.
+- **Included files.** The comparison runs on the document's own text, before includes are resolved. A changed `[!include]` line is shown; a change inside the included file is not.
+- **Deleted structure.** A deleted heading is shown struck through as ordinary text, so it is not in the table of contents and takes no number. A deleted `[!include]`, caption or footnote is shown as the text it was and does nothing.
+- **A changed heading** is shown as the old text struck through, followed by the new heading.
+
+A value that is not an existing file is read as a git ref, and git is then asked for the document at that ref. A value that starts with `-` or contains `:` is refused (exit 2); an unknown ref, a document that did not exist at that ref, or a folder outside any repository is exit 3.
 
 ## Markdown features
 

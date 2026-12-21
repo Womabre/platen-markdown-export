@@ -383,6 +383,11 @@ export interface ParsedArgs {
     /** `--lint-skip`: the lint rules to leave out. Empty without `--lint`. */
     lintSkip: LintRule[];
     /**
+     * `--diff <ref|file>`: export a redline against that earlier version of the
+     * document. The source document is opened read-only for the run.
+     */
+    diff: string | null;
+    /**
      * `--strict`: exit 6 if the run raised any warning.
      *
      * An export whose image is missing, whose include does not resolve or whose

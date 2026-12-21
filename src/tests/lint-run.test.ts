@@ -51,7 +51,7 @@ describe('parseArgs --lint', () => {
 
     it('refuses the flags that only mean something for an export', () => {
         for (const flags of [['--watch'], ['--release'], ['--open'], ['--output', 'x.pdf'], ['--dry-run'],
-                             ['--inspect']]) {
+                             ['--inspect'], ['--diff', 'HEAD']]) {
             assert.throws(() => parseArgs(['--lint', ...flags, 'doc.md']),
                 exits(2, new RegExp(`--lint cannot be combined with ${flags[0]}`)), flags[0]);
         }

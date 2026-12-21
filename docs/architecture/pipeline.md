@@ -50,6 +50,20 @@ The doing half. `main()` parses, resolves and validates, then hands a resolved `
 - The revision bump waits for **every** output, so both artifacts carry the same pre-bump revision.
 - `--strict` is judged after the output is written, never instead of it.
 
+## Redline (`redline.ts`, `redline-source.ts`, `redline-run.ts`)
+
+`--diff <ref|file>` renders the document with its changes drawn on it. The comparison is done on **Markdown, before the pipeline**: `buildRedline` returns the document's own source with its body replaced by a marked-up body, and `executeExport` renders that text (`renderSource`) like any other document. Every renderer downstream still runs once, on one document.
+
+- **Deleted content must stay inert.** Because the output is Markdown, a deleted heading would still be a heading and a deleted `[!include]` would still be expanded. `redline.ts` rewrites deleted text into something that only shows what was there. A change to it needs a test that renders the result and checks the structure (`src/tests/redline.test.ts`).
+- **The source is opened read-only.** `main()` passes `writes: false` to `openSourceDocument` whenever `--diff` is set, and `--release` is a usage error with it.
+- **The output has its own name.** `redlineOutputPath` adds `_redline` to both planned paths, unless `--output` names the file.
+- **Git gets an argument array.** `readOldRevision` refuses a value starting with `-` or containing `:` before git runs, verifies the ref to a commit id, and joins the path to that id.
+- **Frontmatter is not compared** and the old revision's frontmatter is discarded.
+
+## Lint (`lint.ts`)
+
+`--lint` stops after the Markdown render and before any diagram, image or output work, like `--inspect`. `lintRenderedHtml` reads the rendered HTML, so it sees what an export would see (includes resolved, captions applied). Each finding is a `WARNING: lint(<rule>): ...`, which is what makes `--strict` exit 6.
+
 ## Watch loop (`watch.ts`)
 
 `startWatch(inputFile, deps)` takes the export, the directory watcher and the file read as injected dependencies and returns a handle, so its rules are tested without a disk or a WeasyPrint run (`src/tests/watch.test.ts`; that `main()` returns what it wrote is in `src/tests/main.test.ts`):

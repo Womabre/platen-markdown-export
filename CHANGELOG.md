@@ -10,6 +10,14 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Redline between revisions.** `--diff <ref|file>` exports the document with
+  what changed since an earlier version drawn on it: inserted text green and
+  underlined, deleted text red and struck through, a change bar beside every
+  block that was added, removed or changed, and a legend with the counts. The
+  earlier version is a file or a git ref. Tables are compared row by row and
+  lists item by item; deleted headings, includes and captions are shown as
+  text and change nothing. The redline is written as
+  `<name>_Rev<r>_redline.<ext>` and the source document is never written.
 - **Data includes.** `[!include](parts.csv)` renders a `.csv` or `.tsv` file as
   a table at every export: first record as the header, commas or semicolons
   (the first line decides), quoted fields as CSV defines them, numeric columns

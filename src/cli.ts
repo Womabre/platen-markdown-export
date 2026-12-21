@@ -94,6 +94,13 @@ Options:
                            warning naming its rule, so --strict exits 6 on any
       --lint-skip <rules>  With --lint: rules to leave out, comma-separated.
                            One or more of: ${LINT_RULES.join(', ')}
+      --diff <ref|file>    Export a redline against an earlier version of the
+                           document: a git ref (HEAD~1, v1.2, a commit) or a
+                           file. Insertions are green and underlined, deletions
+                           red and struck through, and every changed block has
+                           a bar in the margin. Written beside the normal
+                           output as <name>_Rev<r>_redline.<ext>; the source
+                           document is never modified
       --clear-cache        Delete the on-disk cache of immutable remote assets
                            (icon-font CSS, Twemoji) and exit. Everything in it is
                            re-fetched on the next export
@@ -175,7 +182,7 @@ Exit codes:
 /** Options that consume the following argument as their value. */
 const VALUE_FLAGS = ['-i', '--input', '-s', '--stylesheet', '-o', '--output', '--theme', '--mode', '--dpi',
                      '--pdf-variant', '--infographic-icons', '--theme-path', '--release-note', '--answers',
-                     '--template', '--template-path', '--lint-skip', '--init-theme',
+                     '--template', '--template-path', '--lint-skip', '--diff', '--init-theme',
                      '--preview-kit', '--preview-format'];
 
 interface ArgToken {
@@ -468,6 +475,7 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
     let infographicIconsRaw: string | null = null;
     let releaseNote: string | null = null;
     let lintSkipRaw: string | null = null;
+    let diff:        string | null = null;
     let lint                      = false;
     const themePaths: string[] = [];
     let quiet                     = false;
@@ -521,6 +529,7 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
             case '--theme-path':            themePaths.push(...splitThemePath(required(flag, value))); break;
             case '--release-note':          releaseNote = required(flag, value); break;
             case '--lint-skip':             lintSkipRaw = required(flag, value); break;
+            case '--diff':                  diff        = required(flag, value); break;
             case '--lint':                  lint        = bare(flag, value); break;
 
             case '-q': case '--quiet':      quiet          = bare(flag, value); break;
@@ -581,7 +590,7 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
                  clearCache: clearCacheFlag, strict: false, inspect: false,
                  previewCover: false, remoteImages: true,
                  releaseNote: null, themePaths, pdfVariant: null, infographicIcons: null,
-                 lint: false, lintSkip: [] };
+                 lint: false, lintSkip: [], diff: null };
     }
 
     // Positional fallback: [stylesheet] <input>
@@ -615,11 +624,21 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
     // so a flag that only means something for an export is a contradiction.
     if (lint) {
         const clash = [inspect && '--inspect', dryRun && '--dry-run', watch && '--watch', release && '--release',
-                       open && '--open', output !== null && '--output',
+                       open && '--open', output !== null && '--output', diff !== null && '--diff',
                        previewCover && '--preview-cover']
             .filter((f): f is string => Boolean(f));
         if (clash.length)
             throw new ExitError(`Error: --lint cannot be combined with ${clash.join(', ')}\n`, 2);
+    }
+
+    // A redline is a picture of what changed, not a revision of the document:
+    // it must never cut a release, and it is one comparison, not a loop.
+    if (diff !== null) {
+        const clash = [release && '--release', watch && '--watch', inspect && '--inspect',
+                       previewCover && '--preview-cover']
+            .filter((f): f is string => Boolean(f));
+        if (clash.length)
+            throw new ExitError(`Error: --diff cannot be combined with ${clash.join(', ')}\n`, 2);
     }
 
     if (noRemoteImages && !previewCover)
@@ -661,5 +680,5 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
              releaseNote, themePaths,
              pdfVariant: pdfVariantRaw,
              infographicIcons: infographicIconsRaw as InfographicIconProvider | null,
-             lint, lintSkip };
+             lint, lintSkip, diff };
 }

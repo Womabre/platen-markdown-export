@@ -50,6 +50,13 @@ _Avoid_: approval block (the name of the feature, not of the thing on the page),
 A document whose content is mostly other documents, included whole.
 _Avoid_: bundle, collection, master document
 
+**Redline**:
+An export of a document with the differences from an earlier version drawn on it: revision marks in the text, a change bar beside each changed block, and a legend. Made by `--diff`. It is a picture of a change, not a revision: it has its own file name and never writes the source document.
+_Avoid_: diff (that is the comparison, not the document), track changes
+
+**Change bar**:
+The coloured line in the margin beside a block that was added, removed or changed in a redline.
+
 **Document register**:
 The table in a binder that lists each document it includes whole, with that document's own title, revision, status and date.
 _Avoid_: document list, index (the caption indexes are the lists of tables and figures)

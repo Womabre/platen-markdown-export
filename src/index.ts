@@ -32,6 +32,8 @@ import { applyCaptions, markDenseTables } from './markdown-extras';
 import { documentLabels }           from './labels';
 import { FRONT_BLOCKS_CSS, hasFrontBlocks } from './front-blocks';
 import { lintRenderedHtml, type LintRule } from './lint';
+import { REDLINE_CSS } from './redline';
+import { buildRedline, hasRedline, redlineOutputPath, type Redline } from './redline-run';
 import { startServer, exportPdf, colorEmojiRenderingSupported, allowedProtocolsSupported } from './weasyprint';
 import { startWatch }             from './watch';
 import { spawn } from 'child_process';
@@ -273,6 +275,7 @@ export async function buildHtmlPipeline(
         `<style>${EMOJI_CSS}</style>`,
         `<style>${TABLE_FIT_CSS}</style>`,
         hasFrontBlocks(htmlContent) ? `<style>${FRONT_BLOCKS_CSS}</style>` : '',
+        hasRedline(htmlContent) ? REDLINE_CSS : '',
         buildPageRefCss(fm.lang),
         buildStyleOverrideCss(style),
     ].filter(Boolean).join('\n');
@@ -347,6 +350,7 @@ export async function buildHtmlExportPipeline(
         `<style>${EMOJI_CSS}</style>`,
         `<style>${TABLE_FIT_CSS}</style>`,
         hasFrontBlocks(htmlContent) ? `<style>${FRONT_BLOCKS_CSS}</style>` : '',
+        hasRedline(htmlContent) ? REDLINE_CSS : '',
         `<style>${HTML_BANNER_CSS}</style>`,
         wantsCopy ? buildCopyButtonCss(copyAccentColor(style)) : '',
         buildStyleOverrideCss(style),
@@ -509,7 +513,8 @@ async function reportDryRun(o: {
     htmlFile: string;
     markdownFile: string | null;
     fm: FrontmatterData;
-    source: SourceDocument | null;
+    /** The text to render: the document's, or its redline. */
+    renderSource: string | undefined;
     modes: string[];
     htmlOutputFile: string | null;
     pdfOutputFile: string | null;
@@ -518,7 +523,7 @@ async function reportDryRun(o: {
 
     if (o.isMarkdownInput && o.markdownFile) {
         // No dependency accumulator: a dry run reports nothing to watch.
-        const rendered = await convertMarkdownToHtml(o.inputFile, o.source?.content, o.fm);
+        const rendered = await convertMarkdownToHtml(o.inputFile, o.renderSource, o.fm);
         checkLocalImages(rendered, o.htmlFile);
 
         // The external binary a Mermaid document needs, checked the way
@@ -595,7 +600,7 @@ async function reportLint(o: {
  *          recognise its own write and the second to know what to watch.
  */
 export async function main(opts: { inWatch?: boolean; argv?: string[] } = {}): Promise<ExportResult> {
-    const { inputFile, stylesheetPath: cliStylesheet, theme: cliTheme, mode: cliMode, output: cliOutput, dpi: cliDpi, pdfVariant: cliPdfVariant, infographicIcons: cliInfographicIcons, quiet, open, noBump, release, noRevisionBump, setup, checkSetup, json, watch, dryRun, clearCache: clearCacheFlag, strict, inspect, previewCover, remoteImages, releaseNote, themePaths, lint, lintSkip } = parseArgs(opts.argv);
+    const { inputFile, stylesheetPath: cliStylesheet, theme: cliTheme, mode: cliMode, output: cliOutput, dpi: cliDpi, pdfVariant: cliPdfVariant, infographicIcons: cliInfographicIcons, quiet, open, noBump, release, noRevisionBump, setup, checkSetup, json, watch, dryRun, clearCache: clearCacheFlag, strict, inspect, previewCover, remoteImages, releaseNote, themePaths, lint, lintSkip, diff } = parseArgs(opts.argv);
     setQuiet(quiet);
     // Per run, so a --watch loop judges each export on its own rather than
     // failing every export after the first one that warned.
@@ -663,7 +668,9 @@ export async function main(opts: { inWatch?: boolean; argv?: string[] } = {}): P
     // below and exit 3 ("Markdown file not found") instead of dying here on a
     // raw ENOENT with the generic exit 1.
     const source = markdownFile && fs.existsSync(markdownFile)
-        ? openSourceDocument(markdownFile, { writes: !noBump, release, note: releaseNote })
+        // A redline is a picture of the document, never an edit of it: `--diff`
+        // opens it read-only, exactly as `--no-bump` does.
+        ? openSourceDocument(markdownFile, { writes: !noBump && diff === null, release, note: releaseNote })
         : null;
 
     if (noRevisionBump)
@@ -731,13 +738,21 @@ export async function main(opts: { inWatch?: boolean; argv?: string[] } = {}): P
 
     // Everything from here to the output paths is decision-making with no I/O,
     // so it lives in plan.ts where it can be tested on its own.
-    const plan = resolveExportPlan({
+    const ordinaryPlan = resolveExportPlan({
         inputFile, htmlFile, revision,
         cliTheme, fmTheme: theme,
         cliStylesheet, themeStylesheetFile: activeTheme.stylesheetFile,
         cliMode, fmMode: fm.mode,
         cliOutput, cliDpi, cliPdfVariant, fmPdfVariant: fm.pdfVariant, cliInfographicIcons,
     });
+    // A redline goes beside the ordinary output under a name of its own, so it
+    // cannot replace the document it is a picture of. `--output` names the file
+    // to write, and is taken at its word.
+    const plan: ExportPlan = diff === null || cliOutput ? ordinaryPlan : {
+        ...ordinaryPlan,
+        htmlOutputFile: ordinaryPlan.htmlOutputFile && redlineOutputPath(ordinaryPlan.htmlOutputFile),
+        pdfOutputFile:  ordinaryPlan.pdfOutputFile  && redlineOutputPath(ordinaryPlan.pdfOutputFile),
+    };
     // Only the fields `main()` still reads for itself — the rest of the plan
     // travels to `executeExport` whole.
     const { stylesheetPath, stylesheetLabel, modes, hasPdf, dpi, pdfVariant,
@@ -758,6 +773,21 @@ export async function main(opts: { inWatch?: boolean; argv?: string[] } = {}): P
 
     validate(weasyprintPath, isMarkdownInput ? null : htmlFile, markdownFile, stylesheetPath, !hasPdf);
 
+    // After `validate`, so a missing document is reported as that; before the
+    // dry run, so a ref that cannot be read fails there too. The comparison
+    // needs the Markdown: an HTML input has no earlier revision to read it from.
+    let redline: Redline | null = null;
+    if (diff !== null) {
+        if (!markdownFile || !source)
+            throw new ExitError('Error: --diff needs a Markdown document to compare\n', 2);
+        redline = buildRedline(source.content, diff, markdownFile, fm.lang);
+        const { added, removed, changed } = redline.stats;
+        log(`Redline    : ${added} added, ${removed} removed, ${changed} changed, against ${redline.comparedWith}`);
+        if (added + removed + changed === 0)
+            log(`Note: nothing differs from ${redline.comparedWith}; the redline shows no marks`);
+    }
+    const renderSource = redline?.source ?? source?.content;
+
     // Everything above is validation: the theme loaded, the style and colour keys
     // parsed, the output paths resolved, the assets and WeasyPrint checked. A
     // dry run is exactly that work and then a report — the point being that a
@@ -769,7 +799,7 @@ export async function main(opts: { inWatch?: boolean; argv?: string[] } = {}): P
     if (dryRun) {
         await reportDryRun({
             isMarkdownInput, inputFile, htmlFile, markdownFile, fm,
-            source, modes, htmlOutputFile, pdfOutputFile,
+            renderSource, modes, htmlOutputFile, pdfOutputFile,
         });
         assertNoWarnings(strict);
         log('=== Export finished ===');
@@ -783,7 +813,7 @@ export async function main(opts: { inWatch?: boolean; argv?: string[] } = {}): P
     }
 
     return executeExport({
-        inputFile, htmlFile, markdownFile, isMarkdownInput, fm, source,
+        inputFile, htmlFile, markdownFile, isMarkdownInput, fm, source, renderSource,
         stylesheetPath, plan, weasyprintPath, open, strict,
     });
 }
@@ -797,6 +827,11 @@ interface ExecuteOptions {
     fm: FrontmatterData;
     /** The source write-back, or null for an HTML input (and a missing document). */
     source: SourceDocument | null;
+    /**
+     * The text to render when it is not the source document's own: the redline
+     * of a `--diff` run. Absent, the source's content is rendered.
+     */
+    renderSource?: string;
     stylesheetPath: string | null;
     plan: ExportPlan;
     /** Non-null whenever the plan includes a PDF mode. */
@@ -900,7 +935,7 @@ export async function executeExport(o: ExecuteOptions): Promise<ExportResult> {
     // computed above, and this is the only reason the document had to be read
     // three times per export.
     const rawHtmlContent = isMarkdownInput
-        ? await convertMarkdownToHtml(inputFile, source?.content, fm, dependencies)
+        ? await convertMarkdownToHtml(inputFile, o.renderSource ?? source?.content, fm, dependencies)
         : null;
 
     const preRenderContent = rawHtmlContent ?? fs.readFileSync(htmlFile, 'utf8');
