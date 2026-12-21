@@ -24,6 +24,7 @@ import { attrOf, setAttr, tagPattern } from './attributes';
 import { escHtml, extractFrontmatter, resolveRevision } from './frontmatter';
 import type { FrontmatterData } from './types';
 import { documentLabels } from './labels';
+import { TABLE_EXTENSIONS, sliceDataLines, sniffDelimiter, tableFromDelimited } from './data-includes';
 import {
     containerConfig,
     mkdocsAdmonitions,
@@ -322,7 +323,15 @@ export function resolveIncludes(
             // inert and so needs no cycle guard.
             deps?.add(absPath);
 
-            if (lang || path.extname(absPath).toLowerCase() !== '.md') {
+            const ext = path.extname(absPath).toLowerCase();
+
+            // A data file is rendered as the table it is. A language title still
+            // quotes it as source: `[!include](parts.csv "csv")`.
+            if (!lang && ext in TABLE_EXTENSIONS) {
+                return includeAsTable(absPath, range, TABLE_EXTENSIONS[ext]!) ?? _match;
+            }
+
+            if (lang || ext !== '.md') {
                 return includeAsCodeBlock(absPath, range, lang);
             }
 
@@ -412,6 +421,27 @@ function includeAsCodeBlock(absPath: string, range: LineRange | null, langOverri
     log(`Including as code: ${absPath}${range ? ` (lines ${range.from}–${range.to})` : ''}`
         + ` [${lang || 'plain'}${langOverride ? ', overridden' : ''}]`);
     return `${fence}${lang}\n${content}\n${fence}`;
+}
+
+/**
+ * Renders a delimited data file as a Markdown table, so a parts list or a
+ * price table is read from the file that owns it at every export. Returns null,
+ * after a warning, for a file with no records: the directive then stays in the
+ * document as written, which is what a missing include does too.
+ *
+ * Blank lines surround the table because a table cannot interrupt a paragraph;
+ * a `Table: caption` line under the directive still becomes its caption.
+ */
+function includeAsTable(absPath: string, range: LineRange | null, delimiter: string | null): string | null {
+    const raw   = fs.readFileSync(absPath, 'utf8');
+    const text  = range ? sliceDataLines(raw, range) : raw;
+    const table = tableFromDelimited(text, delimiter ?? sniffDelimiter(raw));
+    if (!table) {
+        log(`WARNING: Include data file has no rows, skipping: ${absPath}`);
+        return null;
+    }
+    log(`Including as table: ${absPath}${range ? ` (lines ${range.from}–${range.to})` : ''} [${table.rows} rows]`);
+    return `\n${table.markdown}\n`;
 }
 
 // All keys from ADMONITION_ALIASES — every alias needs its own container rule.

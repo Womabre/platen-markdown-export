@@ -93,6 +93,7 @@ Margins: 20mm                        # 1–4 CSS lengths, like the CSS margin sh
 Orientation: portrait                # portrait | landscape — the whole document
 PDF Variant: pdf/a-2b                # tags the PDF as a conformance level (PDF/A, PDF/UA, PDF/X)
                                       # instead of an ordinary PDF — full list: --help
+Variables File: customer.yaml        # {{Name}} values from a JSON or YAML file beside the document
 Variables:                           # {{Name}} substitutions applied to the body
     Customer: Acme Manufacturing
 ---
@@ -131,9 +132,11 @@ Seven optional switches, all off unless set. Each theme's `sample *.md` enables 
 | `Orientation`        | `portrait` (default) or `landscape` for every page. Individual pages override it with the `::: landscape` / `::: portrait` containers. The cover follows it too. |
 | `PDF Variant`        | Tags the PDF as a conformance level — PDF/A (archival), PDF/UA (accessible), or PDF/X (print production) — instead of an ordinary PDF, e.g. `pdf/a-2b`. Full list: `--help`. Same key WeasyPrint's own `--pdf-variant` accepts; precedence is `--pdf-variant` → `PDF Variant` → `EXPORT_PDF_VARIANT`. |
 | `Variables`          | A mapping substituted into the body as `{{Name}}`. See below.                                                                                                                                     |
+| `Variables File`     | A JSON or YAML file of `{{Name}}` values, relative to the document. The document's own `Variables` win. See below.                                                                                 |
 
 Two related print features need no frontmatter switch:
 
 - **Cross-references with page numbers** — add `{.page-ref}` to any internal link and the resolved page number is appended at export time: `See [the sizing table](#sizing){.page-ref}` → "See the sizing table (page 12)". The word follows `Lang`: `nl` gives "(blz. 12)", `de` "(S. 12)", `fr` "(p. 12)", `es` "(pág. 12)".
 - **Frontmatter variables** — `{{Name}}` anywhere in the body is replaced from the `Variables:` mapping before parsing, so one template can serve many customers. Unknown placeholders are left verbatim and warned about (never silently blanked). Occurrences inside code fences and inline code are left alone, so documentation about the feature stays literal.
+- **`Variables File`** — the same values, read from a file: `Variables File: customer.yaml` loads a mapping of names to values from a `.json` file (JSON) or any other file (YAML), resolved against the document's own directory. Several documents can share one file, and the document's own `Variables` win name by name, so one value can be overridden without restating the rest. A missing file, or one that does not hold a mapping, is a warning: the placeholders then stay in the body and are reported, so `--strict` refuses the export. `--watch` follows the file.
 - **Page orientation** — `Orientation: landscape` turns the whole document (cover included) landscape. Either way, `::: landscape` and `::: portrait` containers force one sheet of that orientation, so a portrait document can hold a landscape table and a landscape document can hold a portrait page of prose.

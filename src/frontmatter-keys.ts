@@ -157,6 +157,8 @@ export const FRONTMATTER_KEYS: readonly FrontmatterKeySpec[] = [
       description: 'Page orientation for the whole document.' },
     { key: 'Variables', schema: { type: 'object', additionalProperties: scalar },
       description: 'A mapping substituted into the body as {{Name}}.' },
+    { key: 'Variables File', schema: str,
+      description: 'A JSON or YAML file of {{Name}} values, relative to the document. The document\'s own Variables win.' },
 ];
 
 // ── Unknown-key detection ─────────────────────────────────────────────────────

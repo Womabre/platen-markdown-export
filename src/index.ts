@@ -819,6 +819,7 @@ export async function executeExport(o: ExecuteOptions): Promise<ExportResult> {
     // editing a chapter re-exports the book it belongs to.
     const dependencies = new Set<string>();
     if (stylesheetPath) dependencies.add(path.resolve(stylesheetPath));
+    if (fm.variablesFile) dependencies.add(fm.variablesFile);
 
     // Kick off cover page and fallback font fetch (PDF only) before the heavy
     // diagram work — neither needs the HTML content, so they overlap with

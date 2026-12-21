@@ -1,6 +1,8 @@
 import * as fs from 'fs';
+import * as path from 'path';
 import frontMatter from 'front-matter';
 import { log } from './logger';
+import { readVariablesFile } from './data-includes';
 import { PDF_VARIANTS } from './config';
 import { unknownKeyWarnings } from './frontmatter-keys';
 import type {
@@ -169,6 +171,33 @@ function parseVariables(raw: unknown): Record<string, string> {
         out[k] = v == null ? '' : `${v}`;
     }
     return out;
+}
+
+/**
+ * The `{{Name}}` values a `Variables File` holds, and the file they came from.
+ *
+ * The path is resolved against the document's own directory. A file that is
+ * missing or does not hold a mapping is a warning and no values: the
+ * placeholders then stay in the body, where `applyVariables` reports each one,
+ * so `--strict` refuses the export instead of shipping holes. `file` is set
+ * whenever the path names a readable file, so `--watch` follows it.
+ */
+function loadVariablesFile(raw: unknown, baseDir: string): { values: Record<string, string>; file: string | null } {
+    const none = { values: {}, file: null };
+    if (raw == null || raw === '') return none;
+    const file = path.resolve(baseDir, String(raw).trim());
+    let isFile = false;
+    try { isFile = fs.statSync(file).isFile(); } catch { /* missing or unreadable */ }
+    if (!isFile) {
+        log(`WARNING: Variables File not found: ${file}`);
+        return none;
+    }
+    try {
+        return { values: parseVariables(readVariablesFile(file)), file };
+    } catch (err) {
+        log(`WARNING: Variables File could not be read (${(err as Error).message}): ${file}`);
+        return { values: {}, file };
+    }
 }
 
 /** Deepest heading level shown in the TOC. Out-of-range values warn and disable the limit. */
@@ -423,7 +452,7 @@ export function extractFrontmatter(
         numberedHeadings: false, runningHeader: false,
         listOfTables: false, listOfFigures: false,
         watermark: null, codeLineNumbers: false, copyButtons: true, trademarkSymbols: false, classification: null,
-        variables: {}, tocDepth: null, pdfVariant: null, pageSize: null, margins: null,
+        variables: {}, variablesFile: null, tocDepth: null, pdfVariant: null, pageSize: null, margins: null,
         orientation: 'portrait',
         coverPage: true, footerLogo: null, coverSlogan: null,
         coverAddress: null, coverFooterLogo: null, coverTitleColor: null,
@@ -468,6 +497,8 @@ export function extractFrontmatter(
     const date     = atInfo('Date')     ?? at('Date');
     const author   = atInfo('Author')   ?? at('Author');
     const status   = atInfo('Status')   ?? at('Status');
+
+    const fileVariables = loadVariablesFile(at('Variables File'), path.dirname(markdownFile));
 
     // Theme selects the brand package (a simple name); resolved in index.ts.
     const themeRaw = at('Theme');
@@ -542,7 +573,10 @@ export function extractFrontmatter(
         trademarkSymbols: parseBool(at('Trademark Symbols')),
         watermark:        parseWatermark(at('Watermark'), status != null ? `${status}` : null),
         classification:   parseClassification(at('Classification')),
-        variables:        parseVariables(at('Variables')),
+        // The document's own `Variables` win: the file is the shared set, the
+        // document is where one value is overridden.
+        variables:        { ...fileVariables.values, ...parseVariables(at('Variables')) },
+        variablesFile:    fileVariables.file,
         tocDepth:         parseTocDepth(at('TOC Depth')),
         pdfVariant:       parsePdfVariant(at('PDF Variant')),
         pageSize:         parsePageSize(at('Page Size')),

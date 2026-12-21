@@ -261,6 +261,11 @@ export interface FrontmatterData {
     classification: Classification | null;
     /** `{{Name}}` substitutions applied to the body before parsing. */
     variables: Record<string, string>;
+    /**
+     * The `Variables File` the values above were partly read from, as an
+     * absolute path, or null. An export depends on it, so `--watch` follows it.
+     */
+    variablesFile: string | null;
     /** Deepest heading level (1–6) listed in the TOC; null = every level. */
     tocDepth: number | null;
     /** `PDF Variant` — a conformance level, validated against WeasyPrint's own enum. */

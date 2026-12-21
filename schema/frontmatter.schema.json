@@ -355,6 +355,10 @@
           "number"
         ]
       }
+    },
+    "Variables File": {
+      "description": "A JSON or YAML file of {{Name}} values, relative to the document. The document's own Variables win.",
+      "type": "string"
     }
   },
   "additionalProperties": true

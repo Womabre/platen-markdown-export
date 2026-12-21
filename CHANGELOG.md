@@ -8,6 +8,19 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Data includes.** `[!include](parts.csv)` renders a `.csv` or `.tsv` file as
+  a table at every export: first record as the header, commas or semicolons
+  (the first line decides), quoted fields as CSV defines them, numeric columns
+  right-aligned. Every cell is read as text, so data can never start markup. A
+  `#L` range takes those lines and keeps the header; a language title
+  (`"csv"`) still quotes the file as source.
+- **`Variables File`.** A frontmatter key naming a JSON or YAML file of
+  `{{Name}}` values, relative to the document. The document's own `Variables`
+  win name by name, a missing or malformed file is a warning, and `--watch`
+  follows the file.
+
 ## [1.7.0] - 2026-12-18
 
 ### Added
