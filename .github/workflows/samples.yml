@@ -35,13 +35,21 @@ jobs:
       - run: npm ci
       - run: npm run build
 
-      # Debian's package pulls in Pango/Cairo/GDK-Pixbuf, so no pip or GTK
-      # bootstrap is needed here.
+      # Pango comes from apt; WeasyPrint and fontTools come from PyPI. Ubuntu
+      # 26.04's python3-fonttools (4.61) only accepts OS/2 Unicode range bits up
+      # to 122, and subsetting the icon fonts these samples embed produces bit
+      # 123, so the apt WeasyPrint crashed every run from 2026-11-23 on with
+      # "expected 0 <= int <= 122, found: 123". Current fontTools accepts 0-127.
+      # The fixture in ci.yml carries no icon fonts, so apt is still fine there.
       - name: Install WeasyPrint
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends weasyprint
-          weasyprint --version
+          sudo apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 python3-venv
+          python3 -m venv "$RUNNER_TEMP/weasyprint"
+          "$RUNNER_TEMP/weasyprint/bin/pip" install --quiet weasyprint
+          echo "$RUNNER_TEMP/weasyprint/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/weasyprint/bin/weasyprint" --info | grep -E 'WeasyPrint|Python'
+          "$RUNNER_TEMP/weasyprint/bin/python" -c 'import fontTools; print("fontTools", fontTools.version)'
 
       # Unlike the fixture, these documents contain Mermaid diagrams, and
       # rendering one needs a real browser.
