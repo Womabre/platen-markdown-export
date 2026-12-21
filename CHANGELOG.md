@@ -16,6 +16,14 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   right-aligned. Every cell is read as text, so data can never start markup. A
   `#L` range takes those lines and keeps the header; a language title
   (`"csv"`) still quotes the file as source.
+- **Approval block.** `Approvals` in the frontmatter (rows of `Role`, `Name`,
+  `Date`) renders a sign-off table with an empty signature column, in front of
+  the table of contents or where `[!approvals]` stands. A released document
+  with an open row warns, so `--strict` refuses it. `--inspect` reports
+  `approvals` and `approvalsOpen`. Labels follow `Lang`.
+- **Document register.** `Document Register: true` lists every document
+  included whole (title, revision, status, date, read from that document's own
+  frontmatter) in a table after the table of contents.
 - **`Variables File`.** A frontmatter key naming a JSON or YAML file of
   `{{Name}}` values, relative to the document. The document's own `Variables`
   win name by name, a missing or malformed file is a warning, and `--watch`

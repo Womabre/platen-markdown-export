@@ -17,6 +17,24 @@ export interface DocumentLabels {
     listOfFigures: string;
     /** Word before the page number of a `{.page-ref}` link: "(<pageRef> 12)". */
     pageRef: string;
+    /** Heading and column headers of the `Approvals` sign-off table. */
+    approvalsHeading:  string;
+    approvalRole:      string;
+    approvalName:      string;
+    approvalDate:      string;
+    approvalSignature: string;
+    /** Heading and column headers of the `Document Register`. */
+    registerHeading:  string;
+    registerDocument: string;
+    registerRevision: string;
+    registerStatus:   string;
+    registerDate:     string;
+    /** The legend of a `--diff` redline. */
+    redlineHeading:      string;
+    redlineAdded:        string;
+    redlineRemoved:      string;
+    redlineChanged:      string;
+    redlineComparedWith: string;
 }
 
 const LABELS: Record<string, DocumentLabels> = {
@@ -25,30 +43,45 @@ const LABELS: Record<string, DocumentLabels> = {
         table: 'Table', figure: 'Figure',
         listOfTables: 'List of Tables', listOfFigures: 'List of Figures',
         pageRef: 'page',
+        approvalsHeading: 'Approval', approvalRole: 'Role', approvalName: 'Name', approvalDate: 'Date', approvalSignature: 'Signature',
+        registerHeading: 'Document register', registerDocument: 'Document', registerRevision: 'Revision', registerStatus: 'Status', registerDate: 'Date',
+        redlineHeading: 'Changes', redlineAdded: 'Added', redlineRemoved: 'Removed', redlineChanged: 'Changed', redlineComparedWith: 'Compared with',
     },
     nl: {
         glossaryHeading: 'Afkortingen', glossaryAbbr: 'Afkorting', glossaryDef: 'Omschrijving',
         table: 'Tabel', figure: 'Figuur',
         listOfTables: 'Lijst van tabellen', listOfFigures: 'Lijst van figuren',
         pageRef: 'blz.',
+        approvalsHeading: 'Goedkeuring', approvalRole: 'Rol', approvalName: 'Naam', approvalDate: 'Datum', approvalSignature: 'Handtekening',
+        registerHeading: 'Documentenoverzicht', registerDocument: 'Document', registerRevision: 'Revisie', registerStatus: 'Status', registerDate: 'Datum',
+        redlineHeading: 'Wijzigingen', redlineAdded: 'Toegevoegd', redlineRemoved: 'Verwijderd', redlineChanged: 'Gewijzigd', redlineComparedWith: 'Vergeleken met',
     },
     de: {
         glossaryHeading: 'Abkürzungen', glossaryAbbr: 'Abkürzung', glossaryDef: 'Beschreibung',
         table: 'Tabelle', figure: 'Abbildung',
         listOfTables: 'Tabellenverzeichnis', listOfFigures: 'Abbildungsverzeichnis',
         pageRef: 'S.',
+        approvalsHeading: 'Freigabe', approvalRole: 'Rolle', approvalName: 'Name', approvalDate: 'Datum', approvalSignature: 'Unterschrift',
+        registerHeading: 'Dokumentenverzeichnis', registerDocument: 'Dokument', registerRevision: 'Revision', registerStatus: 'Status', registerDate: 'Datum',
+        redlineHeading: 'Änderungen', redlineAdded: 'Hinzugefügt', redlineRemoved: 'Entfernt', redlineChanged: 'Geändert', redlineComparedWith: 'Verglichen mit',
     },
     fr: {
         glossaryHeading: 'Abréviations', glossaryAbbr: 'Abréviation', glossaryDef: 'Description',
         table: 'Tableau', figure: 'Figure',
         listOfTables: 'Liste des tableaux', listOfFigures: 'Liste des figures',
         pageRef: 'p.',
+        approvalsHeading: 'Approbation', approvalRole: 'Rôle', approvalName: 'Nom', approvalDate: 'Date', approvalSignature: 'Signature',
+        registerHeading: 'Registre des documents', registerDocument: 'Document', registerRevision: 'Révision', registerStatus: 'Statut', registerDate: 'Date',
+        redlineHeading: 'Modifications', redlineAdded: 'Ajouté', redlineRemoved: 'Supprimé', redlineChanged: 'Modifié', redlineComparedWith: 'Comparé à',
     },
     es: {
         glossaryHeading: 'Abreviaturas', glossaryAbbr: 'Abreviatura', glossaryDef: 'Descripción',
         table: 'Tabla', figure: 'Figura',
         listOfTables: 'Índice de tablas', listOfFigures: 'Índice de figuras',
         pageRef: 'pág.',
+        approvalsHeading: 'Aprobación', approvalRole: 'Función', approvalName: 'Nombre', approvalDate: 'Fecha', approvalSignature: 'Firma',
+        registerHeading: 'Registro de documentos', registerDocument: 'Documento', registerRevision: 'Revisión', registerStatus: 'Estado', registerDate: 'Fecha',
+        redlineHeading: 'Cambios', redlineAdded: 'Añadido', redlineRemoved: 'Eliminado', redlineChanged: 'Modificado', redlineComparedWith: 'Comparado con',
     },
 };
 

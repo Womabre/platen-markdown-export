@@ -8,6 +8,7 @@ import { unknownKeyWarnings } from './frontmatter-keys';
 import type {
     FrontmatterAnswers,
     FrontmatterData,
+    ApprovalEntry,
     DocumentInfoEntry,
     RevisionEntry,
     StyleFrontmatter,
@@ -171,6 +172,34 @@ function parseVariables(raw: unknown): Record<string, string> {
         out[k] = v == null ? '' : `${v}`;
     }
     return out;
+}
+
+/**
+ * A frontmatter value as the text a document shows.
+ *
+ * YAML reads an unquoted `2026-01-15` as a timestamp, and a `Date` object
+ * stringifies to a line of weekday, clock time and zone. A date a person wrote
+ * as a date is shown as one.
+ */
+export function scalarText(value: unknown): string {
+    if (value == null) return '';
+    if (value instanceof Date) return Number.isNaN(value.getTime()) ? '' : value.toISOString().slice(0, 10);
+    return `${value}`;
+}
+
+/** `Approvals` rows. A row that is not a mapping, or names nothing at all, is dropped. */
+function parseApprovals(raw: unknown): ApprovalEntry[] {
+    if (!Array.isArray(raw)) {
+        if (raw != null) log('WARNING: Approvals must be a list of rows ({Role, Name, Date}); ignoring');
+        return [];
+    }
+    return raw
+        .filter(entry => entry && typeof entry === 'object' && !Array.isArray(entry))
+        .map(entry => {
+            const r = reader(entry);
+            return { role: scalarText(r('Role')), name: scalarText(r('Name')), date: scalarText(r('Date')) };
+        })
+        .filter(a => a.role || a.name || a.date);
 }
 
 /**
@@ -452,7 +481,7 @@ export function extractFrontmatter(
         numberedHeadings: false, runningHeader: false,
         listOfTables: false, listOfFigures: false,
         watermark: null, codeLineNumbers: false, copyButtons: true, trademarkSymbols: false, classification: null,
-        variables: {}, variablesFile: null, tocDepth: null, pdfVariant: null, pageSize: null, margins: null,
+        variables: {}, variablesFile: null, approvals: [], documentRegister: false, tocDepth: null, pdfVariant: null, pageSize: null, margins: null,
         orientation: 'portrait',
         coverPage: true, footerLogo: null, coverSlogan: null,
         coverAddress: null, coverFooterLogo: null, coverTitleColor: null,
@@ -577,6 +606,8 @@ export function extractFrontmatter(
         // document is where one value is overridden.
         variables:        { ...fileVariables.values, ...parseVariables(at('Variables')) },
         variablesFile:    fileVariables.file,
+        approvals:        parseApprovals(at('Approvals')),
+        documentRegister: parseBool(at('Document Register')),
         tocDepth:         parseTocDepth(at('TOC Depth')),
         pdfVariant:       parsePdfVariant(at('PDF Variant')),
         pageSize:         parsePageSize(at('Page Size')),

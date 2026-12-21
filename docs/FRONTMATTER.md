@@ -93,6 +93,9 @@ Margins: 20mm                        # 1–4 CSS lengths, like the CSS margin sh
 Orientation: portrait                # portrait | landscape — the whole document
 PDF Variant: pdf/a-2b                # tags the PDF as a conformance level (PDF/A, PDF/UA, PDF/X)
                                       # instead of an ordinary PDF — full list: --help
+Document Register: true              # table of the documents included whole, after the TOC
+Approvals:                           # sign-off table before the TOC, or where [!approvals] stands
+    - { Role: Approved, Name: J. Jansen, Date: 2026-12-03 }
 Variables File: customer.yaml        # {{Name}} values from a JSON or YAML file beside the document
 Variables:                           # {{Name}} substitutions applied to the body
     Customer: Acme Manufacturing
@@ -132,6 +135,8 @@ Seven optional switches, all off unless set. Each theme's `sample *.md` enables 
 | `Orientation`        | `portrait` (default) or `landscape` for every page. Individual pages override it with the `::: landscape` / `::: portrait` containers. The cover follows it too. |
 | `PDF Variant`        | Tags the PDF as a conformance level — PDF/A (archival), PDF/UA (accessible), or PDF/X (print production) — instead of an ordinary PDF, e.g. `pdf/a-2b`. Full list: `--help`. Same key WeasyPrint's own `--pdf-variant` accepts; precedence is `--pdf-variant` → `PDF Variant` → `EXPORT_PDF_VARIANT`. |
 | `Variables`          | A mapping substituted into the body as `{{Name}}`. See below.                                                                                                                                     |
+| `Approvals`          | Sign-off rows (`Role`, `Name`, `Date`), rendered as a table with an empty signature column. On a released document a row with no name or date is a warning. See the README, Document control.          |
+| `Document Register`  | Emits a register after the TOC: one row per document included whole, with its title, revision, status and date.                                                                                    |
 | `Variables File`     | A JSON or YAML file of `{{Name}}` values, relative to the document. The document's own `Variables` win. See below.                                                                                 |
 
 Two related print features need no frontmatter switch:

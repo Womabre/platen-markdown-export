@@ -5,6 +5,7 @@ import { escHtml } from './frontmatter';
 import { literal } from './strings';
 import { readableTextOn } from './color';
 import type { Classification } from './types';
+import { APPROVALS_OPEN, APPROVALS_CLOSE, REGISTER_OPEN, REGISTER_CLOSE } from './front-blocks';
 
 // ── HTML template loader ──────────────────────────────────────────────────────
 
@@ -346,6 +347,53 @@ export function injectCaptionIndexes(htmlContent: string, indexes: string[]): st
         /(<nav class="toc">[\s\S]*?<\/nav>)/,
         `$1\n${blocks.join('\n')}`,
     );
+}
+
+// ── Front blocks: sign-off before the TOC, register after it ─────────────────
+
+/** Cuts the block between a marker pair out of the document, markers included. */
+function cutBlock(html: string, open: string, close: string): { block: string; rest: string } | null {
+    const start = html.indexOf(open);
+    const end   = start === -1 ? -1 : html.indexOf(close, start);
+    if (end === -1) return null;
+    return {
+        block: html.slice(start + open.length, end),
+        rest:  html.slice(0, start) + html.slice(end + close.length),
+    };
+}
+
+/**
+ * Moves the generated front blocks (front-blocks.ts) to their side of the table
+ * of contents: the sign-off table before it, the document register after it.
+ *
+ * The heading that introduces the TOC ("Contents") belongs to the TOC, so the
+ * sign-off goes in front of that heading and not between the two. A document
+ * with no TOC keeps both blocks where the render put them, in front of the
+ * content. Runs after `injectCaptionIndexes`, so the register lands directly
+ * under the TOC and above the lists of tables and figures.
+ */
+export function placeFrontBlocks(htmlContent: string): string {
+    const NAV = '<nav class="toc">';
+    if (!htmlContent.includes(NAV)) return htmlContent;
+
+    const register = cutBlock(htmlContent, REGISTER_OPEN, REGISTER_CLOSE);
+    if (register) {
+        const navEnd = register.rest.indexOf('</nav>', register.rest.indexOf(NAV)) + '</nav>'.length;
+        htmlContent = `${register.rest.slice(0, navEnd)}\n${register.block}${register.rest.slice(navEnd)}`;
+    }
+
+    const approvals = cutBlock(htmlContent, APPROVALS_OPEN, APPROVALS_CLOSE);
+    if (approvals) {
+        const nav    = approvals.rest.indexOf(NAV);
+        const before = approvals.rest.slice(0, nav);
+        const hStart = before.lastIndexOf('<h');
+        const heading = hStart === -1 ? null : /^<h[1-6]\b[^>]*>([\s\S]*?)<\/h[1-6]>\s*$/.exec(before.slice(hStart));
+        // `Numbered Headings` may have put a number in front of the label.
+        const label = heading?.[1].replace(/<[^>]+>/g, '').replace(/^[\d.]+\s+/, '').trim() ?? '';
+        const at = heading && TOC_LABEL_RE.test(label) ? hStart : nav;
+        htmlContent = `${approvals.rest.slice(0, at)}${approvals.block}\n${approvals.rest.slice(at)}`;
+    }
+    return htmlContent;
 }
 
 // ── Page chrome: watermark + classification ───────────────────────────────────

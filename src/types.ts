@@ -208,6 +208,22 @@ export interface CoverLogoSpec {
     background: string | null;
 }
 
+/** One `Approvals` row: who signed off in which role, and when. */
+export interface ApprovalEntry {
+    role: string;
+    name: string;
+    date: string;
+}
+
+/** A document spliced in whole by `[!include]`, as it describes itself. */
+export interface IncludedDocument {
+    file: string;
+    title: string;
+    revision: string;
+    status: string;
+    date: string;
+}
+
 /** Document sensitivity label shown in the top-right page margin. */
 export type Classification = 'Public' | 'Internal' | 'Confidential';
 
@@ -266,6 +282,10 @@ export interface FrontmatterData {
      * absolute path, or null. An export depends on it, so `--watch` follows it.
      */
     variablesFile: string | null;
+    /** `Approvals` rows, rendered as the sign-off table. Empty when the key is absent. */
+    approvals: ApprovalEntry[];
+    /** Emit a register of the whole-document includes after the TOC. */
+    documentRegister: boolean;
     /** Deepest heading level (1–6) listed in the TOC; null = every level. */
     tocDepth: number | null;
     /** `PDF Variant` — a conformance level, validated against WeasyPrint's own enum. */

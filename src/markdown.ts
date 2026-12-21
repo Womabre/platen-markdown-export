@@ -22,9 +22,11 @@ import { graphvizPlaceholder } from './graphviz';
 import { infographicPlaceholder } from './infographic';
 import { attrOf, setAttr, tagPattern } from './attributes';
 import { escHtml, extractFrontmatter, resolveRevision } from './frontmatter';
-import type { FrontmatterData } from './types';
+import type { FrontmatterData, IncludedDocument } from './types';
 import { documentLabels } from './labels';
 import { TABLE_EXTENSIONS, sliceDataLines, sniffDelimiter, tableFromDelimited } from './data-includes';
+import { APPROVALS_DIRECTIVE, APPROVALS_OPEN, APPROVALS_CLOSE, REGISTER_OPEN, REGISTER_CLOSE,
+         approvalWarnings, buildApprovalsBlock, buildRegisterBlock, describeIncludedDocument } from './front-blocks';
 import {
     containerConfig,
     mkdocsAdmonitions,
@@ -286,6 +288,10 @@ export function outsideFences(body: string, transform: (text: string) => string)
  * @param deps Optional accumulator for every file actually read. `--watch` uses
  *             it to watch the documents an export depends on, not just the one
  *             it was pointed at.
+ * @param documents Optional accumulator for the documents this body includes
+ *             whole, in reading order, for the `Document Register`. It is not
+ *             handed down: a document an included document includes is part of
+ *             that document, not a second entry in the binder.
  */
 export function resolveIncludes(
     body: string,
@@ -293,6 +299,7 @@ export function resolveIncludes(
     visited = new Set<string>(),
     depth = 0,
     deps?: Set<string>,
+    documents?: IncludedDocument[],
 ): string {
     if (depth >= MAX_INCLUDE_DEPTH) {
         log(`WARNING: Include nesting deeper than ${MAX_INCLUDE_DEPTH} levels — not expanding further`);
@@ -355,6 +362,8 @@ export function resolveIncludes(
                 return rewriteRelativeImagePaths(
                     resolveIncludes(excerpt, childDir, childVisited, depth + 1, deps), childDir);
             }
+
+            documents?.push(describeIncludedDocument(absPath, attributes, includedBody));
 
             let resolved = resolveIncludes(stripMarkdownToc(includedBody), childDir, childVisited, depth + 1, deps);
             if (revision) {
@@ -536,8 +545,30 @@ export async function convertMarkdownToHtml(
 
     // Includes are resolved first so variable substitution reaches included
     // files too.
-    let body = resolveIncludes(rawBody, path.dirname(mdFile), new Set(), 0, deps);
+    const documents: IncludedDocument[] = [];
+    let body = resolveIncludes(rawBody, path.dirname(mdFile), new Set(), 0, deps, documents);
     if (Object.keys(fm.variables).length) body = applyVariables(body, fm.variables);
+
+    // After the variables, so what the frontmatter says about a signature is
+    // shown as written and never read as a placeholder.
+    const frontBlocks: string[] = [];
+    const approvals = buildApprovalsBlock(fm.approvals, lang);
+    for (const warning of approvalWarnings(fm.approvals, fm.status)) log(warning);
+    let placedByDirective = false;
+    body = outsideFences(body, text => text.replace(new RegExp(APPROVALS_DIRECTIVE.source, 'gim'), () => {
+        placedByDirective = true;
+        return approvals;
+    }));
+    if (placedByDirective && !approvals) {
+        log('WARNING: [!approvals] has nothing to show: the frontmatter has no Approvals');
+    }
+    if (approvals && !placedByDirective) frontBlocks.push(`${APPROVALS_OPEN}${approvals}${APPROVALS_CLOSE}`);
+
+    if (fm.documentRegister) {
+        const register = buildRegisterBlock(documents, lang);
+        if (register) frontBlocks.push(`${REGISTER_OPEN}${register}${REGISTER_CLOSE}`);
+        else log('WARNING: Document Register has nothing to list: no document is included whole');
+    }
 
     // These two ship ESM-only (no CJS build) in their current majors. A plain
     // `import` would down-level to `require()` under our CommonJS output and
@@ -624,7 +655,9 @@ export async function convertMarkdownToHtml(
         md.use(container, t, containerConfig(t));
     }
 
-    const content: string = hideFrontmatterTable(md.render(cleanTocAttrs(body)));
+    // In front of the content, where they stay in a document with no table of
+    // contents; with one, `placeFrontBlocks` moves each to its side of it.
+    const content: string = [...frontBlocks, hideFrontmatterTable(md.render(cleanTocAttrs(body)))].join('\n');
     const glossaryHtml    = buildGlossary(body, lang);
     const katexStyleBlock = documentUsesKatex(content) ? buildKatexStyleBlock() : '';
 

@@ -384,6 +384,25 @@ Frontmatter has two commands beside the wizard's: **Platen Markdown Export: Fron
 
 Two more commands round out the editor side. **Platen Markdown Export: New Document (wizard)…** walks through title, author, theme, cover style, export mode and the optional document controls, then writes the file — the frontmatter itself comes from the CLI's own `--init --answers`, so there is one implementation of the scaffold and it is the one the exporter parses. **Platen Markdown Export: Add External Theme Folder…** registers a folder of themes (see [External themes](#external-themes)) after checking it actually contains some, and **Platen Markdown Export: Select Theme…** picks from every theme the CLI can see, built-in and external.
 
+## Document control
+
+Two blocks a controlled document carries in front of its content are built from data, never typed as a table.
+
+**Sign-off.** `Approvals` in the frontmatter is a list of rows, each with a `Role`, a `Name` and a `Date`:
+
+```yaml
+Approvals:
+    - { Role: Prepared, Name: W. Breedveld, Date: 2026-12-01 }
+    - { Role: Reviewed, Name: J. Jansen,    Date: 2026-12-03 }
+    - { Role: Approved }
+```
+
+The export renders them as a table with a fourth, empty column to sign in. It stands in front of the table of contents, or in front of the content when the document has none; a line that says only `[!approvals]` puts it there instead. A row with no name or no date is an open signature. That is normal while a document is in work, so nothing is said about it, but on a `Released` / `Vrijgegeven` document each open row is a warning, and `--strict` then refuses the export. `--inspect` reports the rows as `approvals` and the number still open as `approvalsOpen`. The heading and column headers follow `Lang`.
+
+**Document register.** A binder is a document that mostly includes other documents. `Document Register: true` adds a table directly after its table of contents with one row per document included whole: its title, revision, status and date, each read from that document's own frontmatter at export time. The revision follows the same rule as everywhere else (`Document Info.Revision`, then the newest `Revisions` row); the date is that of the newest revision when the document keeps a history. A document with no `Title` is listed by its first heading. Excerpts (`#L…`), files quoted as code and data files are not documents and are not listed, and neither is a document that an included document includes: it is part of that document.
+
+Both blocks appear in the PDF and the HTML export. The VS Code live preview does not show them.
+
 ## Markdown features
 
 Beyond standard markdown-it (tables, typographer, linkify):

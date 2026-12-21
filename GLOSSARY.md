@@ -38,6 +38,22 @@ _Avoid_: revision date update
 The deliberate act of signing off the current revision of a document whose Status says it is released: the release note is recorded on the last revision row, a new revision row is appended, the document's revision moves on to it, and the Status returns to work in progress.
 _Avoid_: bump, revision bump (for the whole act)
 
+**Approval**:
+One row of the document's sign-off: a role, the name of who signed in it, and the date. An approval with no name or no date is *open*.
+_Avoid_: signature (for the row; the signature is what goes in its empty cell on paper), signatory
+
+**Sign-off table**:
+The table an export builds from the document's approvals, with an empty cell per row to sign in.
+_Avoid_: approval block (the name of the feature, not of the thing on the page), signature block
+
+**Binder**:
+A document whose content is mostly other documents, included whole.
+_Avoid_: bundle, collection, master document
+
+**Document register**:
+The table in a binder that lists each document it includes whole, with that document's own title, revision, status and date.
+_Avoid_: document list, index (the caption indexes are the lists of tables and figures)
+
 ### What an export shows
 
 **Cover**:

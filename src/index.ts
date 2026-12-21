@@ -22,7 +22,7 @@ import { setActiveTheme, applyStyleOverrides, applyLogoOverride, setThemeRoots }
 import { buildCopyButtonCss, buildCopyButtonScript, copyAccentColor, documentWantsCopyButtons } from './copy-buttons';
 import { buildPageCss, buildPageMetricsCss, buildPageRefCss, buildFallbackFontStyles, buildHljsStyleBlock, buildThemeVarsCss, HTML_BODY_CSS, buildHtmlDarkModeCss } from './css';
 import { buildIconStyles, inlineRemoteStylesheets, inlineLocalStylesheet, clearCssImportCache } from './stylesheets';
-import { injectTocWrapper, rebuildToc, inlineAlertIconColors, inlineAdmonitionIconColors, inlineHexColorCode, replaceTaskListInputs, wrapEmoji, numberHeadings, buildCaptionIndex, injectCaptionIndexes, buildWatermark, buildClassificationHeader, injectPageChrome, addBodyClasses, injectDocumentMetadata, injectCodeFontDefaults, TASK_LIST_CSS, HEADING_ICON_CSS, EMOJI_CSS, TABLE_FIT_CSS } from './html';
+import { injectTocWrapper, rebuildToc, inlineAlertIconColors, inlineAdmonitionIconColors, inlineHexColorCode, replaceTaskListInputs, wrapEmoji, numberHeadings, buildCaptionIndex, injectCaptionIndexes, placeFrontBlocks, buildWatermark, buildClassificationHeader, injectPageChrome, addBodyClasses, injectDocumentMetadata, injectCodeFontDefaults, TASK_LIST_CSS, HEADING_ICON_CSS, EMOJI_CSS, TABLE_FIT_CSS } from './html';
 import { renderMermaidDiagrams, MERMAID_CSS, hasMermaidPlaceholders, mermaidUnavailableReason } from './mermaid';
 import { renderGraphvizDiagrams, GRAPHVIZ_CSS, hasGraphvizPlaceholders } from './graphviz';
 import { renderInfographicDiagrams, INFOGRAPHIC_CSS, hasInfographicPlaceholders } from './infographic';
@@ -30,6 +30,7 @@ import type { InfographicIconProvider } from './config';
 import { renderDrawioDiagrams } from './drawio';
 import { applyCaptions, markDenseTables } from './markdown-extras';
 import { documentLabels }           from './labels';
+import { FRONT_BLOCKS_CSS, hasFrontBlocks } from './front-blocks';
 import { startServer, exportPdf, colorEmojiRenderingSupported, allowedProtocolsSupported } from './weasyprint';
 import { startWatch }             from './watch';
 import { spawn } from 'child_process';
@@ -161,10 +162,10 @@ function finishDocument(
     log('Rebuilding TOC from merged headings...');
     htmlContent = rebuildToc(htmlContent, fm.tocDepth);
 
-    return injectCaptionIndexes(htmlContent, [
+    return placeFrontBlocks(injectCaptionIndexes(htmlContent, [
         fm.listOfTables  ? buildCaptionIndex(htmlContent, 'table',  labels.listOfTables)  : '',
         fm.listOfFigures ? buildCaptionIndex(htmlContent, 'figure', labels.listOfFigures) : '',
-    ]);
+    ]));
 }
 
 // ── HTML processing pipeline ──────────────────────────────────────────────────
@@ -270,6 +271,7 @@ export async function buildHtmlPipeline(
         `<style>${HEADING_ICON_CSS}</style>`,
         `<style>${EMOJI_CSS}</style>`,
         `<style>${TABLE_FIT_CSS}</style>`,
+        hasFrontBlocks(htmlContent) ? `<style>${FRONT_BLOCKS_CSS}</style>` : '',
         buildPageRefCss(fm.lang),
         buildStyleOverrideCss(style),
     ].filter(Boolean).join('\n');
@@ -343,6 +345,7 @@ export async function buildHtmlExportPipeline(
         `<style>${HEADING_ICON_CSS}</style>`,
         `<style>${EMOJI_CSS}</style>`,
         `<style>${TABLE_FIT_CSS}</style>`,
+        hasFrontBlocks(htmlContent) ? `<style>${FRONT_BLOCKS_CSS}</style>` : '',
         `<style>${HTML_BANNER_CSS}</style>`,
         wantsCopy ? buildCopyButtonCss(copyAccentColor(style)) : '',
         buildStyleOverrideCss(style),
@@ -976,6 +979,9 @@ export function describeDocument(fm: FrontmatterData, file: string | null): Reco
         style:    fm.style,
         revisionsVisible: fm.revisionsVisible,
         revisions: fm.revisions,
+        approvals: fm.approvals,
+        /** Sign-off rows still missing a name or a date. */
+        approvalsOpen: fm.approvals.filter(a => !a.name.trim() || !a.date.trim()).length,
         // Hoisted out of `revisions` because it is the one a release acts on, and
         // a caller should not have to know that "last" means "outgoing".
         lastRevision: last,

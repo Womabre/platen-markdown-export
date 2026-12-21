@@ -157,6 +157,16 @@ export const FRONTMATTER_KEYS: readonly FrontmatterKeySpec[] = [
       description: 'Page orientation for the whole document.' },
     { key: 'Variables', schema: { type: 'object', additionalProperties: scalar },
       description: 'A mapping substituted into the body as {{Name}}.' },
+    { key: 'Approvals', schema: {
+          type: 'array',
+          items: {
+              type: 'object',
+              properties: { Role: scalar, Name: scalar, Date: {} },
+          },
+      },
+      description: 'Sign-off rows (Role, Name, Date), rendered as a table before the table of contents or where [!approvals] stands. A Released document with an open row is a warning.' },
+    { key: 'Document Register', schema: bool,
+      description: 'Emits a register after the table of contents: one row per document included whole, with its title, revision, status and date.' },
     { key: 'Variables File', schema: str,
       description: 'A JSON or YAML file of {{Name}} values, relative to the document. The document\'s own Variables win.' },
 ];
