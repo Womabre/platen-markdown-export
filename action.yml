@@ -1,0 +1,130 @@
+name: Platen Markdown Export
+description: Export Markdown documents to print-quality PDF or self-contained HTML with platen-markdown-export.
+author: Womabre
+
+branding:
+  icon: file-text
+  color: blue
+
+inputs:
+  files:
+    description: >-
+      The documents to export, one path per line, relative to the workspace.
+      Each is exported in the mode its own frontmatter sets unless `mode` is given.
+    required: true
+  mode:
+    description: Override every document's Mode. One of pdf, html, or pdf,html. Empty leaves it to the document.
+    required: false
+    default: ''
+  theme:
+    description: Theme name or folder (the --theme flag). Empty leaves it to the document.
+    required: false
+    default: ''
+  theme-path:
+    description: Extra folders to search for themes, one per line (the --theme-path flag).
+    required: false
+    default: ''
+  strict:
+    description: Fail the step when an export raises a warning, such as a missing image or an unresolved include.
+    required: false
+    default: 'true'
+  lint:
+    description: Lint each document before it is exported (the --lint flag). With `strict`, a finding fails the step.
+    required: false
+    default: 'false'
+  mermaid:
+    description: Install Chromium, which rendering Mermaid diagrams needs. Set to 'false' to save the download when no document has one.
+    required: false
+    default: 'true'
+  args:
+    description: Further flags for every export, one per line (for example --pdf-variant on one line and pdf/a-2b on the next).
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Check the runner
+      shell: bash
+      run: |
+        if [ "$RUNNER_OS" != "Linux" ]; then
+          echo "::error::The platen-markdown-export action runs on Linux runners only (it installs WeasyPrint with apt and pip)."
+          exit 1
+        fi
+
+    - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      with:
+        node-version: '22'
+
+    # Built from the ref the workflow pinned, so the action and the CLI it runs
+    # are always the same version. The repository carries no built output.
+    - name: Build platen-markdown-export
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: |
+        npm ci --no-audit --no-fund
+        npm run build
+
+    # Pango from apt, WeasyPrint from PyPI: the distribution's own package lags
+    # behind, and its fontTools cannot subset every icon font a document embeds.
+    - name: Install WeasyPrint
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 python3-venv
+        python3 -m venv "$RUNNER_TEMP/platen-weasyprint"
+        "$RUNNER_TEMP/platen-weasyprint/bin/pip" install --quiet weasyprint
+        echo "$RUNNER_TEMP/platen-weasyprint/bin" >> "$GITHUB_PATH"
+        "$RUNNER_TEMP/platen-weasyprint/bin/weasyprint" --version
+
+    - name: Install Chromium for Mermaid
+      if: inputs.mermaid == 'true'
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: npx playwright install --with-deps chromium
+
+    # Every input reaches the script as an environment variable and is passed on
+    # as one argument of an array. None is written into the script text, so a
+    # file name or a flag value can never be read as shell.
+    - name: Export
+      shell: bash
+      env:
+        PLATEN_CLI: ${{ github.action_path }}/dist/index.js
+        PLATEN_FILES: ${{ inputs.files }}
+        PLATEN_MODE: ${{ inputs.mode }}
+        PLATEN_THEME: ${{ inputs.theme }}
+        PLATEN_THEME_PATH: ${{ inputs.theme-path }}
+        PLATEN_STRICT: ${{ inputs.strict }}
+        PLATEN_LINT: ${{ inputs.lint }}
+        PLATEN_ARGS: ${{ inputs.args }}
+      run: |
+        set -euo pipefail
+
+        lines() { while IFS= read -r line; do line="${line%$'\r'}"; [ -n "${line// /}" ] && printf '%s\0' "$line"; done <<< "$1"; return 0; }
+
+        flags=(--no-bump)
+        [ "$PLATEN_STRICT" = "true" ] && flags+=(--strict)
+        [ -n "$PLATEN_THEME" ] && flags+=(--theme "$PLATEN_THEME")
+        while IFS= read -r -d '' dir;  do flags+=(--theme-path "$dir"); done < <(lines "$PLATEN_THEME_PATH")
+
+        export_flags=("${flags[@]}")
+        [ -n "$PLATEN_MODE" ] && export_flags+=(--mode "$PLATEN_MODE")
+        while IFS= read -r -d '' arg;  do export_flags+=("$arg"); done < <(lines "$PLATEN_ARGS")
+
+        count=0
+        while IFS= read -r -d '' file; do
+          count=$((count + 1))
+          if [ "$PLATEN_LINT" = "true" ]; then
+            echo "::group::Lint $file"
+            node "$PLATEN_CLI" --lint "${flags[@]}" -i "$file"
+            echo "::endgroup::"
+          fi
+          echo "::group::Export $file"
+          node "$PLATEN_CLI" "${export_flags[@]}" -i "$file"
+          echo "::endgroup::"
+        done < <(lines "$PLATEN_FILES")
+
+        if [ "$count" -eq 0 ]; then
+          echo "::error::The 'files' input names no document."
+          exit 1
+        fi

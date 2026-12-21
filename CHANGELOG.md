@@ -32,6 +32,11 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **`--init-theme <dir>`.** Scaffolds a new theme: a working copy of the
   default theme under the folder's name, with a sample document that exports
   as it stands and a README. An existing non-empty folder is refused.
+- **Container image and GitHub Action.** A `Dockerfile` that builds an image
+  with WeasyPrint, Chromium and fonts, running as an unprivileged user, and an
+  `action.yml` that exports documents on a Linux runner (inputs: `files`,
+  `mode`, `theme`, `theme-path`, `strict`, `lint`, `mermaid`, `args`). No
+  image is published to a registry.
 - **`Variables File`.** A frontmatter key naming a JSON or YAML file of
   `{{Name}}` values, relative to the document. The document's own `Variables`
   win name by name, a missing or malformed file is a warning, and `--watch`

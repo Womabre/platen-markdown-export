@@ -1,0 +1,26 @@
+# The image builds from source, so nothing built or installed on the host goes in.
+node_modules
+dist
+**/node_modules
+**/dist
+**/out
+
+# Not part of the CLI.
+.git
+.github
+.claude
+.vscode
+vscode-extension
+mcp-server
+brand
+docs
+test-fixtures
+coverage
+*.vsix
+*.tgz
+
+# Rendered sample output.
+**/sample*_Rev*.html
+**/sample*_Rev*.pdf
+**/*_tmp-*.html
+**/.DS_Store

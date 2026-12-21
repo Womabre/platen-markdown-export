@@ -21,6 +21,47 @@ npm run build
 node dist/index.js --setup   # installs WeasyPrint + Playwright Chromium + draw.io if missing
 ```
 
+### In a container
+
+The repository's `Dockerfile` builds an image with everything an export needs beside Node.js: WeasyPrint, Chromium for Mermaid diagrams, and fonts. Nothing has to be installed on the machine that runs it.
+
+```sh
+docker build -t platen-markdown-export .
+docker run --rm -v "$PWD:/work" platen-markdown-export report.md
+docker run --rm -v "$PWD:/work" --user "$(id -u):$(id -g)" platen-markdown-export --mode pdf,html --no-bump report.md
+```
+
+The working directory inside the container is `/work`, so mount the folder that holds the document and everything it includes there. The image runs as an unprivileged user; on Linux pass `--user "$(id -u):$(id -g)"` so the output is owned by you. The draw.io desktop app is not in the image, so a `.drawio` reference is a warning, as on any machine without it. No image is published to a registry: build it from the tag you want to run. It is a large image, about 2.7 GB, most of it Chromium and its libraries.
+
+### In GitHub Actions
+
+The repository is also an action. It builds the CLI from the ref you pin, installs WeasyPrint and Chromium on the runner, and exports each document beside its source with `--no-bump`, so a workflow never edits a document. Linux runners only.
+
+```yaml
+- uses: actions/checkout@v7
+- uses: Womabre/platen-markdown-export@v1.8.0
+  with:
+    files: |
+      docs/functional-design.md
+      docs/test-plan.md
+    mode: pdf
+- uses: actions/upload-artifact@v7
+  with:
+    name: documents
+    path: docs/*.pdf
+```
+
+| Input | Default | Meaning |
+|---|---|---|
+| `files` | *(required)* | The documents to export, one path per line |
+| `mode` | *(the document's own)* | Override every document's `Mode`: `pdf`, `html` or `pdf,html` |
+| `theme` | *(the document's own)* | Theme name or folder (`--theme`) |
+| `theme-path` | | Extra folders to search for themes, one per line (`--theme-path`) |
+| `strict` | `true` | Fail the step when an export raises a warning (`--strict`) |
+| `lint` | `false` | Lint each document before exporting it (`--lint`); with `strict`, a finding fails the step |
+| `mermaid` | `true` | Install Chromium for Mermaid diagrams; `false` saves the download |
+| `args` | | Further flags for every export, one per line |
+
 ## Usage
 
 ```sh
