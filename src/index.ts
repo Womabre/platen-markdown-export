@@ -31,6 +31,7 @@ import { renderDrawioDiagrams } from './drawio';
 import { applyCaptions, markDenseTables } from './markdown-extras';
 import { documentLabels }           from './labels';
 import { FRONT_BLOCKS_CSS, hasFrontBlocks } from './front-blocks';
+import { lintRenderedHtml, type LintRule } from './lint';
 import { startServer, exportPdf, colorEmojiRenderingSupported, allowedProtocolsSupported } from './weasyprint';
 import { startWatch }             from './watch';
 import { spawn } from 'child_process';
@@ -52,12 +53,12 @@ import type { FrontmatterData, CoverPage, ExportResult } from './types';
  * broken artifact is usually how you work out what the warning meant. So the
  * file is produced and the exit code is what refuses it.
  */
-function assertNoWarnings(strict: boolean): void {
+function assertNoWarnings(strict: boolean, outputWritten = true): void {
     const n = warningCount();
     if (!strict || n === 0) return;
     throw new ExitError(
-        `--strict: ${n} warning${n === 1 ? '' : 's'} raised — see the log above.\n` +
-        '  The output was still written; the exit code is what refuses it.', 6);
+        `--strict: ${n} warning${n === 1 ? '' : 's'} raised — see the log above.` +
+        (outputWritten ? '\n  The output was still written; the exit code is what refuses it.' : ''), 6);
 }
 
 /** A run that produced no output and therefore read nothing worth watching. */
@@ -545,6 +546,40 @@ async function reportDryRun(o: {
 }
 
 /**
+ * What `--lint` does: render the Markdown, check its structure, report.
+ *
+ * The render is the one a dry run does, so an unresolved include or an unknown
+ * `{{placeholder}}` is reported on the way, and nothing here draws a diagram,
+ * fetches anything or writes a byte. Captions are applied first because the
+ * table rule looks for them. An HTML input is linted as it stands.
+ *
+ * Each finding goes out as a warning, so it shows under `--quiet` and
+ * `--strict` turns any of them into exit 6.
+ */
+async function reportLint(o: {
+    isMarkdownInput: boolean;
+    inputFile: string;
+    htmlFile: string;
+    fm: FrontmatterData;
+    source: SourceDocument | null;
+    skip: ReadonlySet<LintRule>;
+}): Promise<void> {
+    // The same two messages `validate` gives an export, which this path stops short of.
+    if (!fs.existsSync(o.isMarkdownInput ? o.inputFile : o.htmlFile))
+        throw new ExitError(`${o.isMarkdownInput ? 'Markdown' : 'HTML'} file not found: ${o.isMarkdownInput ? o.inputFile : o.htmlFile}`, 3);
+
+    const html = o.isMarkdownInput
+        ? applyCaptions(await convertMarkdownToHtml(o.inputFile, o.source?.content, o.fm), o.fm.lang)
+        : fs.readFileSync(o.htmlFile, 'utf8');
+
+    const findings = lintRenderedHtml(html, o.skip);
+    for (const f of findings) log(`WARNING: lint(${f.rule}): ${f.message}`);
+    logResult(findings.length
+        ? `✖ Lint: ${findings.length} finding${findings.length === 1 ? '' : 's'} in ${path.basename(o.inputFile)}`
+        : `✔ Lint: no findings in ${path.basename(o.inputFile)}`);
+}
+
+/**
  * One export.
  *
  * @param opts.inWatch Set by the watch loop for each re-run, so `--watch` does
@@ -560,7 +595,7 @@ async function reportDryRun(o: {
  *          recognise its own write and the second to know what to watch.
  */
 export async function main(opts: { inWatch?: boolean; argv?: string[] } = {}): Promise<ExportResult> {
-    const { inputFile, stylesheetPath: cliStylesheet, theme: cliTheme, mode: cliMode, output: cliOutput, dpi: cliDpi, pdfVariant: cliPdfVariant, infographicIcons: cliInfographicIcons, quiet, open, noBump, release, noRevisionBump, setup, checkSetup, json, watch, dryRun, clearCache: clearCacheFlag, strict, inspect, previewCover, remoteImages, releaseNote, themePaths } = parseArgs(opts.argv);
+    const { inputFile, stylesheetPath: cliStylesheet, theme: cliTheme, mode: cliMode, output: cliOutput, dpi: cliDpi, pdfVariant: cliPdfVariant, infographicIcons: cliInfographicIcons, quiet, open, noBump, release, noRevisionBump, setup, checkSetup, json, watch, dryRun, clearCache: clearCacheFlag, strict, inspect, previewCover, remoteImages, releaseNote, themePaths, lint, lintSkip } = parseArgs(opts.argv);
     setQuiet(quiet);
     // Per run, so a --watch loop judges each export on its own rather than
     // failing every export after the first one that warned.
@@ -655,6 +690,14 @@ export async function main(opts: { inWatch?: boolean; argv?: string[] } = {}): P
     // it. The source handle is open but no output lands on this path, so it never writes.
     if (inspect) {
         logResult(JSON.stringify(describeDocument(fm, markdownFile), null, 2));
+        return NOTHING_EXPORTED;
+    }
+
+    // `--lint` is the same kind of question and stops in the same place, for
+    // the same reason: it needs the document's text and nothing a theme decides.
+    if (lint) {
+        await reportLint({ isMarkdownInput, inputFile, htmlFile, fm, source, skip: new Set(lintSkip) });
+        assertNoWarnings(strict, false);
         return NOTHING_EXPORTED;
     }
 

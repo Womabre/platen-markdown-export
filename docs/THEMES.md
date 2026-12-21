@@ -20,6 +20,11 @@ palettes and cover styles for one brand. The bundled themes:
 | `solarized`                                                    | Solarized in two **styles**: `Dark` and `Light`.                                                                                                                                                         |
 | `bootstrap3`, `markedapp-byword`, `roryg-ghostwriter`, `witex` | Further ports of the mixu/markdown-styles layouts — the shared base structure with each layout's colors/typography/background.                                                                           |
 
+To start a theme of your own, run `--init-theme <dir>`: it writes a working copy
+of `default` under the name of the folder, with a sample document and a README
+that says what to change first. The rest of this page is the reference for what
+is in it.
+
 Run `--list-themes` for the full list. Point `--theme` (or the `Theme`
 frontmatter / `EXPORT_THEME` env var) at any built-in name, folder, or
 `theme.json` path to rebrand without touching the code. Each bundled theme is

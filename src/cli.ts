@@ -11,6 +11,8 @@ import { listTemplateEntries, resolveTemplate, renderTemplate, templateRootsFrom
 import { ExitError } from './errors';
 import { PREVIEW_FORMATS, runPreviewKit, type PreviewFormat } from './preview-kit';
 import { PDF_VARIANTS, INFOGRAPHIC_ICON_PROVIDERS, type InfographicIconProvider } from './config';
+import { LINT_RULES, parseLintSkip, type LintRule } from './lint';
+import { scaffoldTheme } from './theme-scaffold';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { version } = require('../package.json') as { version: string };
@@ -83,6 +85,15 @@ Options:
                            styles, colours, assets and output paths — and, for a
                            document whose mode includes pdf, that WeasyPrint is
                            installed
+      --lint               Check the document's structure and report, without
+                           rendering a diagram or writing anything: a heading
+                           level that is skipped, an image with no alt text, a
+                           table with no caption in a document that captions
+                           others, a link to an anchor that does not exist, a
+                           link with no target or no text. Each finding is a
+                           warning naming its rule, so --strict exits 6 on any
+      --lint-skip <rules>  With --lint: rules to leave out, comma-separated.
+                           One or more of: ${LINT_RULES.join(', ')}
       --clear-cache        Delete the on-disk cache of immutable remote assets
                            (icon-font CSS, Twemoji) and exit. Everything in it is
                            re-fetched on the next export
@@ -100,6 +111,11 @@ Options:
                            template.md. Repeatable; searched before the built-in
                            ones, so a template of the same name replaces one
       --list-templates     Print the available document templates and exit
+      --init-theme <dir>   Create a new theme in <dir>, whose last segment is
+                           the theme's name: a working copy of the default
+                           theme with a sample document and a README that says
+                           what to change first. <dir> must not exist yet, or
+                           be empty
       --answers <file.json>  With --init: fill the block in from a JSON object
                            instead of the placeholders. Keys mirror the
                            frontmatter (title, author, theme, style, mode, …)
@@ -159,7 +175,7 @@ Exit codes:
 /** Options that consume the following argument as their value. */
 const VALUE_FLAGS = ['-i', '--input', '-s', '--stylesheet', '-o', '--output', '--theme', '--mode', '--dpi',
                      '--pdf-variant', '--infographic-icons', '--theme-path', '--release-note', '--answers',
-                     '--template', '--template-path',
+                     '--template', '--template-path', '--lint-skip', '--init-theme',
                      '--preview-kit', '--preview-format'];
 
 interface ArgToken {
@@ -301,6 +317,21 @@ function handleImmediateFlags(argv: string[]): void {
         }), 0);
     }
 
+    // Writes a folder, and only the one named: `scaffoldTheme` refuses a target
+    // that already holds anything, so this can create but never overwrite.
+    if (has('--init-theme')) {
+        const dir = peekFlag(tokens, '--init-theme');
+        if (!dir) throw new ExitError('Error: --init-theme needs a directory\n', 2);
+        const made = scaffoldTheme(dir);
+        throw new ExitError([
+            `Created theme "${made.name}" in ${made.dir}`,
+            ...made.files.map(f => `  ${f}`),
+            '',
+            `Try it:  platen-markdown-export --theme "${made.dir}" "${path.join(made.dir, `sample ${made.name}.md`)}"`,
+            `Then read ${path.join(made.dir, 'README.md')} for what to change first.`,
+        ].join('\n'), 0);
+    }
+
     // Printed rather than written: the CLI has no business creating or editing a
     // file the user has not named, and `--init > report.md` composes with
     // everything else. The VS Code extension inserts the same block into the
@@ -436,6 +467,8 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
     let pdfVariantRaw: string | null = null;
     let infographicIconsRaw: string | null = null;
     let releaseNote: string | null = null;
+    let lintSkipRaw: string | null = null;
+    let lint                      = false;
     const themePaths: string[] = [];
     let quiet                     = false;
     let open                      = false;
@@ -487,6 +520,8 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
             // Repeatable, and each value may itself be a PATH-style list.
             case '--theme-path':            themePaths.push(...splitThemePath(required(flag, value))); break;
             case '--release-note':          releaseNote = required(flag, value); break;
+            case '--lint-skip':             lintSkipRaw = required(flag, value); break;
+            case '--lint':                  lint        = bare(flag, value); break;
 
             case '-q': case '--quiet':      quiet          = bare(flag, value); break;
             case '--open':                  open           = bare(flag, value); break;
@@ -511,6 +546,7 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
             // Consumed by the pre-pass, with --init or --list-templates.
             case '--template':              required(flag, value); break;
             case '--template-path':         required(flag, value); break;
+            case '--init-theme':            required(flag, value); break;
 
             default:
                 if (!flag.startsWith('-')) { positional.push(flag); break; }
@@ -544,7 +580,8 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
                  noRevisionBump: false, setup, checkSetup, json, watch: false, dryRun: false,
                  clearCache: clearCacheFlag, strict: false, inspect: false,
                  previewCover: false, remoteImages: true,
-                 releaseNote: null, themePaths, pdfVariant: null, infographicIcons: null };
+                 releaseNote: null, themePaths, pdfVariant: null, infographicIcons: null,
+                 lint: false, lintSkip: [] };
     }
 
     // Positional fallback: [stylesheet] <input>
@@ -568,6 +605,22 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
     // export would look like it succeeded.
     if (releaseNote !== null && !release)
         throw new ExitError('Error: --release-note only means something with --release\n', 2);
+
+    // An unknown rule name is a usage error whether or not --lint is there to
+    // use it, so the list is parsed before the pairing is checked.
+    const lintSkip: LintRule[] = lintSkipRaw === null ? [] : [...parseLintSkip(lintSkipRaw)];
+    if (lintSkipRaw !== null && !lint)
+        throw new ExitError('Error: --lint-skip only means something with --lint\n', 2);
+    // A read-only question, like --inspect and --dry-run: it exports nothing,
+    // so a flag that only means something for an export is a contradiction.
+    if (lint) {
+        const clash = [inspect && '--inspect', dryRun && '--dry-run', watch && '--watch', release && '--release',
+                       open && '--open', output !== null && '--output',
+                       previewCover && '--preview-cover']
+            .filter((f): f is string => Boolean(f));
+        if (clash.length)
+            throw new ExitError(`Error: --lint cannot be combined with ${clash.join(', ')}\n`, 2);
+    }
 
     if (noRemoteImages && !previewCover)
         throw new ExitError('Error: --no-remote-images only means something with --preview-cover\n', 2);
@@ -607,5 +660,6 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
              dryRun, clearCache: false, strict, inspect, previewCover, remoteImages: !noRemoteImages,
              releaseNote, themePaths,
              pdfVariant: pdfVariantRaw,
-             infographicIcons: infographicIconsRaw as InfographicIconProvider | null };
+             infographicIcons: infographicIconsRaw as InfographicIconProvider | null,
+             lint, lintSkip };
 }

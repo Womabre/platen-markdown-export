@@ -59,6 +59,9 @@ platen-markdown-export --theme acme document.md             # use the themes/acm
 | `--list-templates`             | Print the available document templates and exit (`--json` for tooling) |
 | `--dry-run`                    | Validate the document (includes and local images too) and report what it would write, writing nothing        |
 | `--strict`                     | Exit 6 if the run raised any warning (missing image, unresolved include, font that failed to fetch)         |
+| `--lint`                       | Check the document's structure and report, without rendering a diagram or writing anything. See [Linting a document](#linting-a-document) |
+| `--lint-skip <rules>`          | With `--lint`: rules to leave out, comma-separated |
+| `--init-theme <dir>`           | Create a new theme in `<dir>`: a working copy of the default theme with a sample document and a README. See [Themes](#themes) |
 | `--theme-path <dir>`           | Extra folder to search for themes, each holding one directory per theme. Repeatable; a value may itself be a `PATH`-style list. An external theme shadows a built-in one of the same name |
 | `--release-note <text>`        | Sets the `Remarks` of the revision being released — the current last `Revisions` row, describing the work being signed off. Only with `--release` |
 | `--inspect`                    | Print the document's resolved frontmatter as JSON and exit. Reads the document; renders nothing, writes nothing |
@@ -143,6 +146,14 @@ node dist/index.js --theme modern document.md   # or the Theme: frontmatter key
 node dist/index.js --list-themes                # what is installed
 node dist/index.js --theme modern --list-styles # and its cover styles
 ```
+
+To start a brand package of your own, scaffold one:
+
+```sh
+node dist/index.js --init-theme ~/themes/acme
+```
+
+The last segment of the path is the theme's name. The folder gets a working copy of the `default` theme (manifest, CSS, cover and revision templates, placeholder logos), a sample document that exports as it stands, and a README that lists what to change first. The target must not exist yet, or be empty: an existing non-empty folder is refused with exit 2 and nothing is written. Use the theme by path (`--theme ~/themes/acme`), or by name once its parent folder is on the theme search path (`--theme-path ~/themes`).
 
 ### External themes
 
@@ -383,6 +394,26 @@ Right-clicking gives you a **Platen Markdown Export** submenu in both places: in
 Frontmatter has two commands beside the wizard's: **Platen Markdown Export: Frontmatter Wizard (fill in this document)…** asks the wizard's questions and inserts the block at the top of the file you already have open (refusing one that already has a block), while **Insert Frontmatter Template (static)** drops the placeholder scaffold with no questions at all — instant, and works even when the CLI cannot be resolved.
 
 Two more commands round out the editor side. **Platen Markdown Export: New Document (wizard)…** walks through title, author, theme, cover style, export mode and the optional document controls, then writes the file — the frontmatter itself comes from the CLI's own `--init --answers`, so there is one implementation of the scaffold and it is the one the exporter parses. **Platen Markdown Export: Add External Theme Folder…** registers a folder of themes (see [External themes](#external-themes)) after checking it actually contains some, and **Platen Markdown Export: Select Theme…** picks from every theme the CLI can see, built-in and external.
+
+## Linting a document
+
+`--lint` reads the document and reports structural mistakes a reviewer would otherwise find in the PDF:
+
+```sh
+node dist/index.js --lint report.md
+node dist/index.js --lint --strict report.md                      # exit 6 on any finding, for CI
+node dist/index.js --lint --lint-skip missing-alt,empty-link report.md
+```
+
+| Rule | Finds |
+|---|---|
+| `heading-skip` | A heading more than one level deeper than the one before it (`##` followed by `####`) |
+| `missing-alt` | An image with no alt text |
+| `uncaptioned-table` | A table with no `Table:` caption, in a document that captions at least one other table. A document that captions none has chosen not to, and is left alone |
+| `broken-anchor` | A link to `#something` when nothing in the document has that id, after includes are resolved |
+| `empty-link` | A link with no target, or with nothing to click on |
+
+Each finding is a warning that names its rule and quotes the text it is about. Lint resolves includes and renders the Markdown, so an unresolved `[!include]` or an unknown `{{placeholder}}` is reported on the way, but it draws no diagram, fetches nothing, needs no theme and writes nothing: the source document is left byte for byte as it was. Code samples are never linted. Tables the exporter builds itself (the abbreviation glossary, the sign-off table, the document register) are not asked for a caption. An `.html` input is linted as it stands. `--lint-skip` with a name that is not a rule exits 2 and lists the rules.
 
 ## Document control
 

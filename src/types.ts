@@ -1,5 +1,7 @@
 // ── Shared types ──────────────────────────────────────────────────────────────
 
+import type { LintRule } from './lint';
+
 export interface FontConfig {
     name: string;
     url: string;
@@ -373,6 +375,13 @@ export interface ParsedArgs {
     dryRun: boolean;
     /** `--clear-cache`: empty the on-disk asset cache and exit. Reads no document. */
     clearCache: boolean;
+    /**
+     * `--lint`: check the document's structure and report, then stop. Renders the
+     * Markdown and nothing else, writes nothing. Each finding is a warning.
+     */
+    lint: boolean;
+    /** `--lint-skip`: the lint rules to leave out. Empty without `--lint`. */
+    lintSkip: LintRule[];
     /**
      * `--strict`: exit 6 if the run raised any warning.
      *

@@ -24,6 +24,14 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Document register.** `Document Register: true` lists every document
   included whole (title, revision, status, date, read from that document's own
   frontmatter) in a table after the table of contents.
+- **`--lint`.** Checks a document's structure without rendering a diagram or
+  writing anything: skipped heading levels, images without alt text, a table
+  without a caption in a document that captions others, links to anchors that
+  do not exist, links with no target or text. Each finding is a warning naming
+  its rule, so `--strict` exits 6. `--lint-skip <rules>` leaves rules out.
+- **`--init-theme <dir>`.** Scaffolds a new theme: a working copy of the
+  default theme under the folder's name, with a sample document that exports
+  as it stands and a README. An existing non-empty folder is refused.
 - **`Variables File`.** A frontmatter key naming a JSON or YAML file of
   `{{Name}}` values, relative to the document. The document's own `Variables`
   win name by name, a missing or malformed file is a warning, and `--watch`
