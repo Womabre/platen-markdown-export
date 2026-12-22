@@ -25,6 +25,7 @@ import { escHtml, extractFrontmatter, resolveRevision } from './frontmatter';
 import type { FrontmatterData, IncludedDocument } from './types';
 import { documentLabels } from './labels';
 import { TABLE_EXTENSIONS, sliceDataLines, sniffDelimiter, tableFromDelimited } from './data-includes';
+import { extractRegion } from './regions';
 import { APPROVALS_DIRECTIVE, APPROVALS_OPEN, APPROVALS_CLOSE, REGISTER_OPEN, REGISTER_CLOSE,
          approvalWarnings, buildApprovalsBlock, buildRegisterBlock, describeIncludedDocument } from './front-blocks';
 import {
@@ -364,6 +365,11 @@ function fenceLines(body: string, lineCount: number): boolean[] {
     return inFence;
 }
 
+// A region name runs to the end of the directive, so it may hold a parenthesis
+// or a quote; a name the file does not have is reported, never passed over.
+const INCLUDE_RE =
+    /^[ \t]*\[!include\]\(([^)#"']+?)(?:(#L\d+(?:-L?\d+)?)|#region=([^\r\n]*?))?(?:[ \t]+["']([^"']*)["'])?\)[ \t]*$/gim;
+
 /**
  * Replaces `[!include](path/to/file.md)` directives with the content of the
  * referenced file (frontmatter stripped). Recurses into included files and
@@ -384,6 +390,10 @@ function fenceLines(body: string, lineCount: number): boolean[] {
  *
  *     [!include](Main.config "xml")
  *     [!include](Main.config#L5-L40 "xml")
+ *
+ * `#region=<name>` takes the lines between `#region <name>` and its
+ * `#endregion` instead of a line range, wherever a line range works
+ * (`regions.ts`).
  *
  * Because an explicit language only makes sense for a code block, giving one
  * also FORCES code-block treatment — which is how a `.md` file can be quoted
@@ -411,8 +421,9 @@ export function resolveIncludes(
     }
     if (!/\[!include\]/i.test(body)) return body;
     return outsideFences(body, text => text.replace(
-        /^[ \t]*\[!include\]\(([^)#"']+?)(#L\d+(?:-L?\d+)?)?(?:[ \t]+["']([^"']*)["'])?\)[ \t]*$/gim,
-        (_match, filePath: string, fragment: string | undefined, langOverride: string | undefined) => {
+        INCLUDE_RE,
+        (_match, filePath: string, fragment: string | undefined, region: string | undefined,
+            langOverride: string | undefined) => {
             const absPath = path.resolve(baseDir, filePath.trim());
             const range   = parseLineRange(fragment);
             const lang    = langOverride?.trim() || null;
@@ -440,30 +451,31 @@ export function resolveIncludes(
             // A data file is rendered as the table it is. A language title still
             // quotes it as source: `[!include](parts.csv "csv")`.
             if (!lang && ext in TABLE_EXTENSIONS) {
-                return includeAsTable(absPath, range, TABLE_EXTENSIONS[ext]!) ?? _match;
+                return includeAsTable(absPath, range, TABLE_EXTENSIONS[ext]!, region) ?? _match;
             }
 
             if (lang || ext !== '.md') {
-                return includeAsCodeBlock(absPath, range, lang);
+                return includeAsCodeBlock(absPath, range, lang, region) ?? _match;
             }
 
             if (visited.has(absPath)) {
                 log(`WARNING: Circular include detected, skipping: ${absPath}`);
                 return '';
             }
-            log(`Including: ${absPath}${range ? ` (lines ${range.from}–${range.to})` : ''}`);
             const raw = fs.readFileSync(absPath, 'utf8');
             const { body: includedBody, attributes } = frontMatter(raw);
+            const excerpt = takeExcerpt(includedBody, absPath, range, region);
+            if (excerpt === null) return _match;
+            log(`Including: ${absPath}${excerptLabel(range, region)}`);
             const revision = resolveRevision(attributes);
             const childDir = path.dirname(absPath);
             const childVisited = new Set(visited);
             childVisited.add(absPath);
 
-            // A line-ranged markdown include is an excerpt, not a whole
-            // document: no TOC stripping, no revision heading, no page break —
+            // A line range or a region of a markdown file is an excerpt, not a
+            // whole document: no TOC stripping, no revision heading, no page break —
             // it is meant to drop into the surrounding prose.
-            if (range) {
-                const excerpt = sliceLines(includedBody, range);
+            if (range || region !== undefined) {
                 return rewriteRelativeImagePaths(
                     resolveIncludes(excerpt, childDir, childVisited, depth + 1, deps), childDir);
             }
@@ -498,6 +510,35 @@ export function sliceLines(text: string, range: LineRange): string {
     return text.split('\n').slice(range.from - 1, range.to).join('\n');
 }
 
+/** What an include takes of its file, for the progress line. */
+function excerptLabel(range: LineRange | null, region: string | undefined): string {
+    if (region !== undefined) return ` (region ${region.trim()})`;
+    return range ? ` (lines ${range.from}–${range.to})` : '';
+}
+
+/**
+ * The part of a file an include names: a region, a line range, or all of it.
+ * Returns null, after a warning, when the region cannot be taken: the directive
+ * then stays as written, and nothing of the file reaches the document.
+ */
+function takeExcerpt(
+    text: string, absPath: string, range: LineRange | null, region: string | undefined, dedent = true,
+): string | null {
+    if (region === undefined) return range ? sliceLines(text, range) : text;
+    const markdown = /^\.(?:md|markdown)$/i.test(path.extname(absPath));
+    const result   = extractRegion(text, region, {
+        markdown, dedent,
+        // A marker in a code sample is part of the sample.
+        fenced: markdown ? fenceLines(text, text.split('\n').length) : [],
+    });
+    if ('problem' in result) {
+        log(`WARNING: Cannot include a region of ${absPath}: ${result.problem}`);
+        return null;
+    }
+    if (result.note) log(`WARNING: Include is ambiguous: ${absPath}: ${result.note}`);
+    return result.text;
+}
+
 /** Maps a file extension to a highlight.js language name. */
 function languageForExtension(ext: string): string {
     const map: Record<string, string> = {
@@ -524,15 +565,18 @@ function languageForExtension(ext: string): string {
  * `langOverride` wins over the extension mapping — extensions are only a guess
  * at content (`.config` is usually XML, never a language of its own).
  */
-function includeAsCodeBlock(absPath: string, range: LineRange | null, langOverride: string | null = null): string {
-    const raw     = fs.readFileSync(absPath, 'utf8');
-    const content = (range ? sliceLines(raw, range) : raw).replace(/\n+$/, '');
+function includeAsCodeBlock(
+    absPath: string, range: LineRange | null, langOverride: string | null = null, region?: string,
+): string | null {
+    const excerpt = takeExcerpt(fs.readFileSync(absPath, 'utf8'), absPath, range, region);
+    if (excerpt === null) return null;
+    const content = excerpt.replace(/\n+$/, '');
     const lang    = langOverride ?? languageForExtension(path.extname(absPath).toLowerCase());
 
     const longestRun = Math.max(0, ...[...content.matchAll(/`+/g)].map(m => m[0].length));
     const fence      = '`'.repeat(Math.max(3, longestRun + 1));
 
-    log(`Including as code: ${absPath}${range ? ` (lines ${range.from}–${range.to})` : ''}`
+    log(`Including as code: ${absPath}${excerptLabel(range, region)}`
         + ` [${lang || 'plain'}${langOverride ? ', overridden' : ''}]`);
     return `${fence}${lang}\n${content}\n${fence}`;
 }
@@ -546,15 +590,23 @@ function includeAsCodeBlock(absPath: string, range: LineRange | null, langOverri
  * Blank lines surround the table because a table cannot interrupt a paragraph;
  * a `Table: caption` line under the directive still becomes its caption.
  */
-function includeAsTable(absPath: string, range: LineRange | null, delimiter: string | null): string | null {
-    const raw   = fs.readFileSync(absPath, 'utf8');
-    const text  = range ? sliceDataLines(raw, range) : raw;
+function includeAsTable(
+    absPath: string, range: LineRange | null, delimiter: string | null, region?: string,
+): string | null {
+    const raw  = fs.readFileSync(absPath, 'utf8');
+    let   text = range ? sliceDataLines(raw, range) : raw;
+    if (region !== undefined) {
+        const rows = takeExcerpt(raw, absPath, null, region, false);
+        if (rows === null) return null;
+        // Rows mean nothing without their header, as with a line range.
+        text = `${raw.split('\n', 1)[0]}\n${rows}`;
+    }
     const table = tableFromDelimited(text, delimiter ?? sniffDelimiter(raw));
     if (!table) {
         log(`WARNING: Include data file has no rows, skipping: ${absPath}`);
         return null;
     }
-    log(`Including as table: ${absPath}${range ? ` (lines ${range.from}–${range.to})` : ''} [${table.rows} rows]`);
+    log(`Including as table: ${absPath}${excerptLabel(range, region)} [${table.rows} rows]`);
     return `\n${table.markdown}\n`;
 }
 
