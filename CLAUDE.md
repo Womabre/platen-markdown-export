@@ -29,8 +29,9 @@ Each doc holds the rules and the bugs behind them for its area. Read every doc i
 |---|---|
 | `weasyprint.ts`, `fetch.ts`, `stylesheets.ts`, `cache.ts`, `fsutil.ts`; anything that fetches, caches, serves files, launches WeasyPrint or writes a user's file | `CODING_STANDARDS.md` |
 | `cli.ts`, `parseArgs`, a new flag | `CODING_STANDARDS.md` (the `parseArgs` rule), `docs/architecture/themes.md` § Theme search path |
-| `index.ts`, `plan.ts`, `commands.ts`, `watch.ts`, `pdfinfo.ts`, `config.ts`, `errors.ts`; exit codes, the order of work in `main()`, `--watch` | `docs/architecture/pipeline.md`, `docs/architecture/themes.md` § Themes (style overrides must precede the CSS builders) |
-| `frontmatter.ts`, `frontmatter-keys.ts`, `projectconfig.ts`, `source-writeback.ts`, `templates.ts`; a new frontmatter key, `frontmatterDefaults`, `--release`, `--release-note`, `--init`, `--inspect`, `--list-* --json`, `--check-setup` | `docs/architecture/frontmatter-and-source.md` |
+| `index.ts`, `plan.ts`, `commands.ts`, `watch.ts`, `pdfinfo.ts`, `config.ts`, `errors.ts`, `batch.ts`, `lint.ts`, `source-lines.ts`, `pdf-attachments.ts`, `pdf-forms.ts`, `output-pattern.ts`; exit codes, the order of work in `main()`, `--watch`, several documents in one run, `--lint --json` | `docs/architecture/pipeline.md`, `docs/architecture/themes.md` § Themes (style overrides must precede the CSS builders) |
+| `frontmatter.ts`, `frontmatter-keys.ts`, `projectconfig.ts`, `profiles.ts`, `source-writeback.ts`, `release-tag.ts`, `git.ts`, `templates.ts`; a new frontmatter key, `frontmatterDefaults`, `--profile`, `--release`, `--release-note`, `--tag`, `--init`, `--inspect`, `--list-* --json`, `--check-setup` | `docs/architecture/frontmatter-and-source.md` |
+| `markdown.ts`, `audience.ts`, `review-marks.ts`, `review-syntax.ts`, `regions.ts`, `workbook.ts`; anything that reads the Markdown text before it is rendered, `[!include]`, `::: only` / `::: except`, review marks | `docs/architecture/pipeline.md` § Ordering that must be kept, § Audience blocks, § Review marks, § Workbook includes (the audience filter runs first, then review marks, then includes) |
 | `theme.ts`, `css.ts`, `cover.ts`, anything under `themes/`; palettes, styles, cover slots, `--theme-path` | `docs/architecture/themes.md` (authoring a theme: `docs/THEMES.md`) |
 | `preview-kit.ts`, `preview-css.ts`, `preview-plugin.ts`, `vscode-extension/src/preview.ts`; a preview rendering bug | `docs/architecture/preview-kit.md` |
 | Anything else under `vscode-extension/src/` | `CODING_STANDARDS.md` (the `core.ts` rule) |
@@ -55,6 +56,7 @@ Each doc holds the rules and the bugs behind them for its area. Read every doc i
 - **`index.ts` only runs `main()` under `require.main === module`**; tests drive `main({ argv })` in `--mode html`.
 - **The VS Code extension's editor-free logic lives in `vscode-extension/src/core.ts`.** Add pure logic there, not to `extension.ts`.
 - Source write-back writes only what the document itself says, matches keys case-insensitively, and compares against one baseline before each write.
+- **Text that leaves with an export goes through the audience filter** (`audienceFilter` in `markdown.ts`): the pages, both sides of a redline, the attached source (`sourceForAudience`), and any new pass that hands document text on.
 - Theme CSS never restates a hex value from `theme.json`; cover colours are `var(--cover-title-color, <own value>)`.
 - `--infographic-icons` is machine-level and must never become a frontmatter key.
 - The README is the user-facing spec for frontmatter keys, markdown features, options and the revision workflow. Change it with the CLI surface.

@@ -73,6 +73,30 @@ _Avoid_: preset, configuration, environment
 A part of the document marked with who it is for (`only`) or who it is not for (`except`). An export leaves it out, without a trace, for the readers it is not for.
 _Avoid_: conditional block, hidden block
 
+**Review mark**:
+A reviewer's remark or suggested change written in the source document itself, in CriticMarkup: a comment, a highlight, an insertion, a deletion or a substitution. An export draws it; it never settles it.
+_Avoid_: annotation, tracked change (a redline shows those), comment (that is one of the five kinds)
+
+**Review date**:
+The day a document has to be looked at again. Past it, the document is overdue for review.
+_Avoid_: expiry date, valid until
+
+**Uncontrolled copy**:
+A printed or handed-on copy that nobody will update. The margin line of that name says so on every page, with the day of the export.
+_Avoid_: disclaimer, print notice
+
+**Release tag**:
+The git tag that marks the commit holding a document exactly as it was released: `<name>-Rev<revision>`.
+_Avoid_: version tag, release (that is the act of cutting one)
+
+**Output pattern**:
+The rule that names an export's file from the document's own details, such as its title and revision.
+_Avoid_: file name template (a template is a starting document), naming scheme
+
+**Batch**:
+One run that exports several documents, each as it would be exported on its own.
+_Avoid_: bulk export, multi-export
+
 ### What an export shows
 
 **Cover**:
@@ -86,3 +110,23 @@ _Avoid_: hero, HTML cover
 **Preview**:
 The live view of a source document inside the editor, styled by the document's theme while the author types. It shows how the document looks without running an export.
 _Avoid_: live export, HTML preview
+
+**Step**:
+One numbered action of a work instruction: its number, its text and the picture that goes with it, kept together on a page.
+_Avoid_: instruction (that is the whole list), task
+
+**Callout**:
+A numbered marker drawn on an image at a place the text refers to.
+_Avoid_: annotation, hotspot, pin
+
+**Numbered reference**:
+A link that shows what its target is called, such as "Figure 3" or "2.1", read from the target itself.
+_Avoid_: cross-reference (that is any internal link, with or without a page number), auto-reference
+
+**Appendix**:
+A heading lettered instead of numbered ("Appendix A."), with the sub-headings under it.
+_Avoid_: annex, attachment (that is a file embedded in the PDF)
+
+**Region**:
+A named stretch of a file, between `#region` and `#endregion` markers, that an include can take by name.
+_Avoid_: snippet, section, excerpt (that is what any partial include yields, a line range included)

@@ -129,7 +129,7 @@ Variables:                           # {{Name}} substitutions applied to the bod
 
 ### Document controls
 
-Optional switches, all off unless set. Each theme's `sample *.md` enables all of them, so the bundled sample PDFs double as a live reference.
+Optional switches, all off unless set. Each theme's `sample *.md` enables many of them, so the bundled sample PDFs double as a live reference.
 
 | Key                  | Effect                                                                                                                                                                                            |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

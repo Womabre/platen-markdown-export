@@ -8,6 +8,8 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-22
+
 ### Added
 
 - **Several documents in one run.** Name more than one file, or a folder, and
@@ -142,7 +144,8 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `redline_document` and `scaffold_theme` drive `--lint --json`, `--diff` and
   `--init-theme`, and return structured results. An argument that starts with
   `-` is refused.
-  `export_document` accepts `audience`, `profile` and `outputPattern`.
+  `export_document` and `validate_document` accept `audience`, `profile` and
+  `outputPattern`.
 
 ### Changed
 

@@ -165,7 +165,7 @@ platen-markdown-export --output-pattern "{title} - Rev {revision} - {date}" spec
 
 | Token | Filled in with |
 |---|---|
-| `{name}` | The input's file name, without its extension |
+| `{name}` | The input's file name, without its extension and without a `_v1.2` version suffix |
 | `{title}` | `Title` |
 | `{revision}` | The document's revision, the one the footer shows |
 | `{status}` | `Status` |
