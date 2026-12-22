@@ -56,7 +56,11 @@ Resource: `platen://frontmatter-schema`, the JSON Schema of every frontmatter ke
 Relative paths (documents, `output`, and a `theme` or `template` given as a
 folder or file) resolve against the server's working directory; absolute paths
 are safest. An explicit `output` needs a single `mode` and the matching
-extension, never replaces an existing file without `overwrite: true`, and an
+extension, and never replaces an existing file without `overwrite: true`. The
+same holds for the name an `outputPattern` or a `profile` gives: either can
+spell the name of a file that has nothing to do with the document, so a second
+export under one needs `overwrite: true`. The default name is the document's
+own earlier export and is replaced as before. An
 export never lands on the source document, symlinks and case-insensitive names
 included. `mode: ["debug"]` also keeps the intermediate HTML beside the
 document.

@@ -1688,7 +1688,9 @@ export function isOneParagraph(text: string): boolean {
     const lines = text.split(/\r?\n/);
     try {
         const { nodes } = parseBlocks(lines, 0, lines.length);
-        return nodes.length === 1 && nodes[0].kind === 'leaf' && (nodes[0].type === 'paragraph' || nodes[0].type === 'figure');
+        // A figure with its caption is one node here and two paragraphs on the page.
+        return nodes.length === 1 && nodes[0].kind === 'leaf' && !nodes[0].caption
+            && (nodes[0].type === 'paragraph' || nodes[0].type === 'figure');
     } catch (err) {
         if (!(err instanceof TooDeep)) throw err;
         return false;

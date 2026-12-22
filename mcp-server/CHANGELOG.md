@@ -22,7 +22,8 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `export_document` and `validate_document` take `audience`, `profile` and
   `outputPattern`: who the export is for, a named profile from the project
   config, and a pattern for the output file name. `output` and `outputPattern`
-  together are refused.
+  together are refused. A file that already exists at the name a pattern or a
+  profile gives is only replaced with `overwrite: true`, as with `output`.
 - The three declare an output schema and return structured content. A path, ref,
   folder or other string argument of theirs that starts with `-` is refused
   before the CLI runs.

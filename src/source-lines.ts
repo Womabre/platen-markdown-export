@@ -58,6 +58,11 @@ export function markHtmlLines(html: string): string {
     return markHtml(html, i => ({ line: i + 1 }));
 }
 
+/** A line without what a rewriting step puts around it. */
+function sameLineKey(line: string): string {
+    return line.replace(/<\/?(?:ins|del)>/g, '').trim();
+}
+
 /** For each line of `next`, the line of `previous` it is, or stands in for. */
 function matchLines(previous: string[], next: string[]): number[] {
     const n = next.length;
@@ -78,6 +83,10 @@ function matchLines(previous: string[], next: string[]): number[] {
 
     const rows = p - tail - head;
     const cols = n - tail - head;
+    // Through the middle a line is still itself when a step only wrapped it: a
+    // block review mark writes `para` as `<ins>para</ins>`, indented or not.
+    const was = previous.map(sameLineKey);
+    const now = next.map(sameLineKey);
     // The longest common run of lines through the middle; a line with no match
     // of its own takes the place it sits at between two matched ones.
     const matched = new Array<number>(cols).fill(-1);
@@ -85,13 +94,13 @@ function matchLines(previous: string[], next: string[]): number[] {
         const lcs = Array.from({ length: rows + 1 }, () => new Uint32Array(cols + 1));
         for (let i = rows - 1; i >= 0; i--) {
             for (let j = cols - 1; j >= 0; j--) {
-                lcs[i][j] = previous[head + i] === next[head + j]
+                lcs[i][j] = was[head + i] === now[head + j]
                     ? lcs[i + 1][j + 1] + 1
                     : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
             }
         }
         for (let i = 0, j = 0; i < rows && j < cols;) {
-            if (previous[head + i] === next[head + j]) matched[j++] = head + i++;
+            if (was[head + i] === now[head + j]) matched[j++] = head + i++;
             else if (lcs[i + 1][j] >= lcs[i][j + 1]) i++;
             else j++;
         }
@@ -155,7 +164,9 @@ export class SourceLines {
      */
     follow(text: string): void {
         const next = splitLines(text);
-        const at = next.length === this.lines.length ? next.map((_, i) => i) : matchLines(this.lines, next);
+        // Always by text, never by count: a step can add as many lines as an
+        // earlier one took away, and the two texts then only look aligned.
+        const at = matchLines(this.lines, next);
         this.origins = at.map(i => this.origins[i] ?? this.origins[this.origins.length - 1]);
         this.lines = next;
     }

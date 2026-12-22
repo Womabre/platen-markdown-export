@@ -406,7 +406,9 @@ twice. Pick one of the two, or set `Export On Save: false` on that document.
 It watches **what the export read**, not just the file you named. Each run
 reports the files it opened — includes, local images, draw.io sources, the
 stylesheet — and the watch re-points at that set afterwards, so editing a chapter
-re-exports the book that includes it. The set follows the document as it changes:
+re-exports the book that includes it. The project config
+(`platen-markdown-export.json`) is not in that set: after editing a profile or
+a default there, save the document or start the watch again. The set follows the document as it changes:
 add an include and its file is watched from the next run onwards. Files that
 merely sit beside a dependency are not watched, only the ones actually used.
 
@@ -637,7 +639,9 @@ platen-markdown-export --audience all spec.md        # every block
 
 **With no audience chosen, every `only` block is left out** and the run warns, so `--strict` refuses the export. An `except` block stays: nobody it excludes was named.
 
-A block that is left out leaves no trace. It is taken out of the text before anything reads it: a heading in it is not in the table of contents and takes no number, a diagram is not drawn, an `[!include]` is not opened, and the exported HTML does not hold it as hidden content. The same goes for the files a document includes, and for both sides of a `--diff` redline. It is not in the source that `Attach Source` puts in the PDF either.
+A block that is left out leaves no trace. It is taken out of the text before anything reads it: a heading in it is not in the table of contents and takes no number, a diagram is not drawn, an `[!include]` is not opened, and the exported HTML does not hold it as hidden content. The same goes for the files a document includes, and for both sides of a `--diff` redline. It is not in the source that `Attach Source` puts in the PDF either, and a table of contents typed into that source is written anew there from the headings the pages list, so it names no heading of a block that was left out.
+
+Write a marker in the document itself. One that a variable supplies (`{{name}}` standing for `::: only internal`) is read too late for most of this: the pages leave the block out, the export warns, and with `Attach Source` the source is not attached. Text you type outside a block is yours: a link or a sentence there that names what a block holds is exported as written.
 
 - **Close a block with as many colons as it was opened with.** Containers inside it, also of the same length, are closed first. A block that is not closed runs to the end of the list item, quote or file it stands in, with a warning.
 - A marker with no name, an invalid name or `all` hides its block, with a warning.

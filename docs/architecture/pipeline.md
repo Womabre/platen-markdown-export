@@ -98,13 +98,15 @@ The doing half. `main()` parses, resolves and validates, then hands a resolved `
 - **The markers of a block that stays go too.** An included file is spliced in later, and a `:::` in it must not close a block of the document around it.
 - **A comment separates what would otherwise run together**, and is removed after the render. A blank line there would make a tight list loose.
 - **An excerpt is cut after the filter**, with the line numbers of the unfiltered file, so `#L5-L9` from inside an `only` block does not lose the marker above it.
-- The rendering parser registers the rule as well, for a marker that only appears when a variable is filled in.
+- The rendering parser registers the rule as well, for a marker that only appears when a variable is filled in. Such a marker is late for everything that reads the text before the render, so `convertMarkdownToHtml` filters once more after the variables and warns, and `Attach Source` does not attach: the file as written has no marker to cut at.
+- **A line can still end in `\r`.** Inside raw HTML the marker pattern reads the lines of a CRLF file as they stand; a pattern that ends in `(.*)$` never matches there, and the block was exported to everyone.
+- **A warning is made from the filtered text too.** The warning for a region a file does not have lists the regions it has; made from the unfiltered file, it named the regions of hidden blocks.
 
 ## Lint (`lint.ts`)
 
 `--lint` stops after the Markdown render and before any diagram, image or output work, like `--inspect`. `lintRenderedHtml` reads the rendered HTML, so it sees what an export would see (includes resolved, captions applied). Each finding is a `WARNING: lint(<rule>): ...`, which is what makes `--strict` exit 6.
 
-**Lines (`source-lines.ts`).** A finding's line is the line in the linted file, for `--lint --json` and the extension's Problems panel. The render is not line-for-line with the file, so `convertMarkdownToHtml(..., { sourceLines: true })` follows the body through the frontmatter cut, the includes and every later rewrite, and marks headings, images, tables and links with a `data-platen-line` attribute that lint reads back. A new step between the frontmatter split and `md.render` needs nothing of its own: `follow` matches lines by text. Two things do: include resolution runs one directive line at a time when lines are tracked, so it must stay a per-line affair; and a new lint rule has a line only when it reports at a marked tag. An export never asks, and its HTML carries no marker. With `--json`, stdout is the one document and the log is quiet.
+**Lines (`source-lines.ts`).** A finding's line is the line in the linted file, for `--lint --json` and the extension's Problems panel. The render is not line-for-line with the file, so `convertMarkdownToHtml(..., { sourceLines: true })` follows the body through the frontmatter cut, the includes and every later rewrite, and marks headings, images, tables and links with a `data-platen-line` attribute that lint reads back. A new step between the frontmatter split and `md.render` needs nothing of its own: `follow` matches lines by text. Two things do: include resolution runs one directive line at a time when lines are tracked, so it must stay a per-line affair; and a new lint rule has a line only when it reports at a marked tag. An export never asks, and its HTML carries no marker. With `--json`, stdout is the one document and the log is quiet. `follow` matches the lines of two texts by what they say and never by how many there are: a block review mark adds as many lines as the frontmatter cut took away often enough. A line a step only wrapped (`<ins>para</ins>`) is still that line. A plugin that moves a block (an image in `::: steps`) hands its `map` on to the token it makes, or the finding lands on the block before it.
 
 ## Watch loop (`watch.ts`)
 
@@ -126,12 +128,14 @@ The doing half. `main()` parses, resolves and validates, then hands a resolved `
 - **WeasyPrint gets a URL, never a path.** `--attachment <path>` opens the file straight from the disk, past `--allowed-protocols`; `file://` is refused by it. The bytes are served from memory by the token-gated server (`ServeOptions.attachments`).
 - **WeasyPrint refuses no variant.** It drops the attachment for PDF/A-1, keeps an entry with no contents for PDF/A-2, and embeds it in a PDF that then breaks its own label for the rest. `attachmentRefusal` decides instead, from a list of what is allowed.
 - **A failed load is exit code 0.** `failedAttachments` turns WeasyPrint's `ERROR:` line into a WARNING.
+- **A filtered source gets its typed table of contents written anew** (`sourceForAudience`, `retypeToc`), from `tocHeadings` of this export's page. An editor keeps such a list up to date with every heading of the file, the ones in hidden blocks included; the pages never show it, because the export builds its own.
 
 ## Fillable PDF (`pdf-forms.ts`)
 
 `PDF Forms: true` swaps `replaceTaskListInputs` for `applyPdfForms`, for the PDF only, and passes `--pdf-forms`.
 
 - **`--pdf-forms` makes a field of every control in the page**, under the document's own `name`, and of a submit button in a `<form action>` a live submit action. So `applyPdfForms` renames every control it did not make itself. CSS cannot do this: WeasyPrint decides by `appearance`, and a document's own `<style>` can set that back.
+- **A control is also what the PDF renderer makes into one.** Its HTML parser rewrites `<isindex action>` as a `<form>` with an `<input>`, after `disarmControls` has run, so that tag is renamed too. A tag added to that list is checked against the parser, not against the HTML standard.
 - **Whether a form is possible is decided before the HTML is finished** (`executeExport`), because without one the document needs the static checkboxes.
 - **WeasyPrint refuses no variant.** `pdfFormsRefusal` does: it always sets `NeedAppearances`, which PDF/A forbids.
 - **The checkbox needs its small padding.** Poppler and the browsers draw the tick themselves, sized to the field; in a smaller field poppler draws none at all.

@@ -25,7 +25,7 @@ import { setActiveTheme, applyStyleOverrides, applyLogoOverride, setThemeRoots }
 import { buildCopyButtonCss, buildCopyButtonScript, copyAccentColor, documentWantsCopyButtons } from './copy-buttons';
 import { buildPageCss, buildPageMetricsCss, buildPageRefCss, buildFallbackFontStyles, buildHljsStyleBlock, buildThemeVarsCss, HTML_BODY_CSS, buildHtmlDarkModeCss } from './css';
 import { buildIconStyles, inlineRemoteStylesheets, inlineLocalStylesheet, clearCssImportCache } from './stylesheets';
-import { injectTocWrapper, rebuildToc, inlineAlertIconColors, inlineAdmonitionIconColors, inlineHexColorCode, replaceTaskListInputs, wrapEmoji, numberHeadings, buildCaptionIndex, injectCaptionIndexes, placeFrontBlocks, buildWatermark, buildClassificationHeader, injectPageChrome, addBodyClasses, injectDocumentMetadata, injectCodeFontDefaults, TASK_LIST_CSS, HEADING_ICON_CSS, EMOJI_CSS, TABLE_FIT_CSS } from './html';
+import { injectTocWrapper, rebuildToc, tocHeadings, inlineAlertIconColors, inlineAdmonitionIconColors, inlineHexColorCode, replaceTaskListInputs, wrapEmoji, numberHeadings, buildCaptionIndex, injectCaptionIndexes, placeFrontBlocks, buildWatermark, buildClassificationHeader, injectPageChrome, addBodyClasses, injectDocumentMetadata, injectCodeFontDefaults, TASK_LIST_CSS, HEADING_ICON_CSS, EMOJI_CSS, TABLE_FIT_CSS } from './html';
 import { renderMermaidDiagrams, MERMAID_CSS, hasMermaidPlaceholders, mermaidUnavailableReason } from './mermaid';
 import { renderGraphvizDiagrams, GRAPHVIZ_CSS, hasGraphvizPlaceholders } from './graphviz';
 import { renderInfographicDiagrams, INFOGRAPHIC_CSS, hasInfographicPlaceholders } from './infographic';
@@ -52,7 +52,7 @@ import { attachSourceProblem, sourceAttachment, type PdfAttachment } from './pdf
 import { startWatch }             from './watch';
 import { spawn } from 'child_process';
 import { nonNodeChildEnv } from './childenv';
-import { sameAudience }             from './audience';
+import { hasMarkerLine, sameAudience } from './audience';
 import { resolveProfile, type Profile } from './profiles';
 import { outputNameFrom, parseOutputPattern, type OutputPattern } from './output-pattern';
 import { validate }                 from './validate';
@@ -575,6 +575,10 @@ async function reportDryRun(o: {
         const rendered = await convertMarkdownToHtml(o.inputFile, o.renderSource, o.fm, undefined, { audience: o.redline?.audience });
         checkLocalImages(rendered, o.htmlFile);
         checkCallouts(rendered);
+        // The export says this as it numbers the references; a dry run that kept
+        // quiet would pass `--strict` on a document whose export fails it.
+        for (const { message } of findRefProblems(applyCaptions(rendered, o.fm.lang), { diagramsPending: true }))
+            log(`WARNING: ${message}`);
 
         // The external binary a Mermaid document needs, checked the way
         // WeasyPrint already is for a pdf mode — by asking whether it is there,
@@ -634,7 +638,8 @@ async function reportLint(o: {
     // stale when a heading was renamed is not a broken link in any output.
     const html = rebuildToc(injectTocWrapper(resolveNumberedRefs(rendered)), o.fm.tocDepth);
     // A reference to an anchor that does not exist is the `broken-anchor` rule's.
-    for (const { kind, message } of findRefProblems(rendered)) if (kind !== 'missing') log(`WARNING: ${message}`);
+    for (const { kind, message } of findRefProblems(rendered, { diagramsPending: true }))
+        if (kind !== 'missing') log(`WARNING: ${message}`);
 
     const findings = [...reviewLintFindings(o.fm.reviewDate, o.now, o.skip), ...lintRenderedHtml(html, o.skip)];
     for (const f of findings) log(`WARNING: lint(${f.rule}): ${f.message}`);
@@ -1119,11 +1124,17 @@ export async function executeExport(o: ExecuteOptions): Promise<ExportResult> {
         if (fm.attachSource && source && o.markdownFile) {
             const problem = await attachSourceProblem(pdfVariant, supports);
             if (problem) log(problem);
+            // Filtering the source means cutting its blocks out of the file as
+            // written. A marker a variable holds is not in it to be found.
+            else if (Object.values(fm.variables).some(value => hasMarkerLine(String(value))))
+                log('WARNING: Attach Source: the source is not attached, because a variable holds an audience marker '
+                    + 'and the file cannot be filtered for an audience that way');
             else {
                 // As this export shows it: what its audience may not read on a
-                // page is not handed over as an attachment either.
-                attachment = sourceAttachment(o.markdownFile,
-                    sourceForAudience(source.content, fm.audience, path.basename(o.markdownFile)));
+                // page is not handed over as an attachment either, and neither
+                // is a typed table of contents that names it.
+                attachment = sourceAttachment(o.markdownFile, sourceForAudience(source.content, fm.audience,
+                    path.basename(o.markdownFile), tocHeadings(htmlContent, fm.tocDepth)));
                 log(`Attaching the source: ${attachment.name}`);
             }
         }

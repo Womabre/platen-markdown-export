@@ -30,8 +30,9 @@ import { WorkbookError, readWorkbookTable } from './workbook';
 import { extractRegion } from './regions';
 import { APPROVALS_DIRECTIVE, APPROVALS_OPEN, APPROVALS_CLOSE, REGISTER_OPEN, REGISTER_CLOSE,
          approvalWarnings, buildApprovalsBlock, buildRegisterBlock, describeIncludedDocument } from './front-blocks';
-import { AudienceFilter, isShown, registerAudienceContainers, registerColonLines, stripAudienceSeparators,
+import { AudienceFilter, hasMarkerLine, isShown, registerAudienceContainers, registerColonLines, stripAudienceSeparators,
          type AudienceFilterOptions } from './audience';
+import type { TocHeading } from './html';
 import {
     containerConfig,
     mkdocsAdmonitions,
@@ -125,37 +126,42 @@ function appendRevisionToFirstHeading(body: string, revision: string): string {
  */
 export function stripMarkdownToc(body: string): string {
     const lines = body.split('\n');
+    const toc = typedToc(lines);
+    if (!toc) return body;
 
+    // Also remove an optional preceding heading (skip back over blank lines)
+    let removeFrom = toc.from;
+    for (let k = toc.from - 1; k >= Math.max(0, toc.from - 3); k--) {
+        if (lines[k].trim() === '') continue;
+        if (/^#{1,6}\s/.test(lines[k])) removeFrom = k;
+        break;
+    }
+
+    lines.splice(removeFrom, toc.to - removeFrom);
+    log(`Stripped TOC from included file (${toc.to - removeFrom} lines removed)`);
+    return lines.join('\n');
+}
+
+/**
+ * The lines of the first table of contents typed into a Markdown text: a
+ * contiguous list where every item with a link uses a hash anchor.
+ */
+function typedToc(lines: string[]): { from: number; to: number } | null {
     for (let i = 0; i < lines.length; i++) {
         if (!/^[ \t]*[-*+] /.test(lines[i])) continue;
         if (!/\[.*?\]\(#/.test(lines[i])) continue;
 
         // Collect all consecutive list lines starting here
-        const blockStart = i;
         let j = i;
         while (j < lines.length && /^[ \t]*[-*+] /.test(lines[j])) j++;
 
-        const block = lines.slice(blockStart, j);
-        const linkLines = block.filter(l => /\[.*?\]\(/.test(l));
+        const linkLines = lines.slice(i, j).filter(l => /\[.*?\]\(/.test(l));
         const allHashAnchors = linkLines.length >= 2 && linkLines.every(l => /\[.*?\]\(#/.test(l))
             // Numbered references (`[](#fig-a){.ref}`) are content, not a TOC.
             && !linkLines.some(l => /\]\([^)]*\)\{[^}]*\.ref(?![\w-])/.test(l));
-        if (!allHashAnchors) continue;
-
-        // Also remove an optional preceding heading (skip back over blank lines)
-        let removeFrom = blockStart;
-        for (let k = blockStart - 1; k >= Math.max(0, blockStart - 3); k--) {
-            if (lines[k].trim() === '') continue;
-            if (/^#{1,6}\s/.test(lines[k])) removeFrom = k;
-            break;
-        }
-
-        lines.splice(removeFrom, j - removeFrom);
-        log(`Stripped TOC from included file (${j - removeFrom} lines removed)`);
-        return lines.join('\n');
+        if (allHashAnchors) return { from: i, to: j };
     }
-
-    return body;
+    return null;
 }
 
 /** A source that already says where it is: a URL, a data URI, or an absolute path. */
@@ -433,13 +439,37 @@ function lowerMarks(body: string, tally: ReviewTally): string {
  * This is what `Attach Source` embeds: a PDF for a customer must not carry, as
  * an attachment, the text its pages leave out.
  */
-export function sourceForAudience(source: string, audience: string | null, where: string): string {
+export function sourceForAudience(source: string, audience: string | null, where: string, toc: TocHeading[] = []): string {
     const { body } = frontMatter(source);
     // The body is the tail of the file; were it ever not, the whole text is filtered.
     const head = source.endsWith(body) ? source.slice(0, source.length - body.length) : null;
     const filter = audienceFilter(audience, { silent: true });
     const visible = filter.apply(head === null ? source : body, where, { separator: '' });
-    return filter.leftOut === 0 ? source : (head ?? '') + visible;
+    return filter.leftOut === 0 ? source : (head ?? '') + retypeToc(visible, toc);
+}
+
+/**
+ * A text with its typed table of contents written anew from `toc`, the
+ * headings this export lists.
+ *
+ * A table of contents typed into the source (an editor keeps one up to date)
+ * names every heading of the file, the ones in a block this audience may not
+ * see included. The pages never show that list, the export builds its own; the
+ * attached source would. So what is attached lists what the pages list.
+ */
+function retypeToc(text: string, toc: TocHeading[]): string {
+    const eol   = text.includes('\r\n') ? '\r\n' : '\n';
+    const lines = text.split(/\r?\n/);
+    const typed = typedToc(lines);
+    if (!typed) return text;
+    const top    = Math.min(...toc.map(h => h.level));
+    const marker = /^[ \t]*([-*+]) /.exec(lines[typed.from])![1];
+    const items  = toc
+        // An id is written between brackets: one that could close them is left out.
+        .filter(h => /^[^\s()<>]+$/.test(h.id))
+        .map(h => `${'  '.repeat(h.level - top)}${marker} [${h.text.replace(/[\\[\]]/g, '\\$&')}](#${h.id})`);
+    lines.splice(typed.from, typed.to - typed.from, ...items);
+    return lines.join(eol);
 }
 
 /**
@@ -564,12 +594,16 @@ export function resolveIncludes(
             const label = path.basename(absPath);
             let excerpt: string | null = null;
             if (region !== undefined) {
-                excerpt = takeExcerpt(includedBody, absPath, null, region);
-                if (excerpt === null) return _match;
                 // A region inside a block this audience may not see is not there
-                // for it: nothing is included, and nothing is said about it.
+                // for it: nothing is included, and nothing is said about it. The
+                // warning for a region the file does not have is made from what
+                // this audience sees too, so it names no region of a hidden block.
                 const visible = audience?.apply(includedBody, label) ?? includedBody;
-                if (visible !== includedBody) excerpt = regionAsShown(visible, region) ?? '';
+                const hidesSome = visible !== includedBody;
+                const known = !hidesSome || regionAsShown(includedBody, region) !== null;
+                excerpt = known && hidesSome ? regionAsShown(visible, region) ?? ''
+                    : takeExcerpt(hidesSome ? visible : includedBody, absPath, null, region);
+                if (excerpt === null) return _match;
             } else if (range) {
                 excerpt = audience?.apply(includedBody, label, { range }) ?? sliceLines(includedBody, range);
             }
@@ -978,6 +1012,15 @@ export async function convertMarkdownToHtml(
     audience.report();
     for (const warning of reviewMarkWarnings(review.marks, fm.status)) log(warning);
     if (Object.keys(fm.variables).length) body = applyVariables(body, fm.variables);
+    // The audience filter ran before the variables were filled in. A marker one
+    // of them holds is filtered here, late: the page then leaves the block out,
+    // but nothing that reads the text earlier does, so it is said out loud.
+    const markerVariables = Object.keys(fm.variables).filter(name => hasMarkerLine(String(fm.variables[name])));
+    if (markerVariables.length) {
+        log(`WARNING: ${markerVariables.map(n => `{{${n}}}`).join(', ')} holds an audience marker (":::" with "only" or "except"). `
+            + 'Markers are read before variables are filled in: write the marker in the document itself');
+        body = audience.apply(body, path.basename(mdFile));
+    }
 
     // After the variables, so what the frontmatter says about a signature is
     // shown as written and never read as a placeholder.

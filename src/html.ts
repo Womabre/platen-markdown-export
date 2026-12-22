@@ -239,8 +239,28 @@ function buildNestedTocHtml(headings: Array<{ level: number; id: string; text: s
 export function rebuildToc(htmlContent: string, maxDepth: number | null = null): string {
     if (!htmlContent.includes('<nav class="toc">')) return htmlContent;
 
+    const headings = tocHeadings(htmlContent, maxDepth);
+    if (headings.length === 0) return htmlContent;
+
+    const newUl = buildNestedTocHtml(headings);
+    log(`TOC rebuilt: ${headings.length} heading(s)`);
+
+    return htmlContent.replace(
+        /<nav class="toc">[\s\S]*?<\/nav>/,
+        literal(`<nav class="toc">\n${newUl}\n</nav>`),
+    );
+}
+
+export interface TocHeading { level: number; id: string; text: string }
+
+/**
+ * The headings a table of contents lists, in order: every `<h1>`–`<h6 id>` but
+ * the title, the contents heading itself and what `TOC Depth` leaves out.
+ * `text` is the heading's text without tags, entities as they stand.
+ */
+export function tocHeadings(htmlContent: string, maxDepth: number | null = null): TocHeading[] {
     const headingRe = /<h([1-6])[^>]*\bid="([^"]*)"[^>]*>([\s\S]*?)<\/h\1>/g;
-    const headings: Array<{ level: number; id: string; text: string }> = [];
+    const headings: TocHeading[] = [];
     let m: RegExpExecArray | null;
     let sawFirstHeading = false;
 
@@ -261,16 +281,7 @@ export function rebuildToc(htmlContent: string, maxDepth: number | null = null):
         if (TOC_LABEL_RE.test(text)) continue;
         headings.push({ level, id: m[2], text });
     }
-
-    if (headings.length === 0) return htmlContent;
-
-    const newUl = buildNestedTocHtml(headings);
-    log(`TOC rebuilt: ${headings.length} heading(s)`);
-
-    return htmlContent.replace(
-        /<nav class="toc">[\s\S]*?<\/nav>/,
-        literal(`<nav class="toc">\n${newUl}\n</nav>`),
-    );
+    return headings;
 }
 
 // ── Heading auto-numbering ────────────────────────────────────────────────────

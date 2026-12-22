@@ -152,6 +152,18 @@ export function createServer(opts: ServerOptions): McpServer {
         return null;
     }
 
+    /**
+     * A file the caller named through a pattern or a profile is not replaced
+     * without `overwrite`, as one named with `output` is not: either can spell
+     * the name of a file that has nothing to do with the document. The default
+     * name is the document's own earlier export and is replaced as before.
+     */
+    function namedOutputProblem(a: { outputPattern?: string; profile?: string; overwrite?: boolean }, planned: string[]): string | null {
+        if (a.overwrite || !(a.outputPattern || a.profile)) return null;
+        const existing = planned.find(p => fs.existsSync(p));
+        return existing ? `${existing} already exists. Pass overwrite: true to replace it.` : null;
+    }
+
     /** The same file on disk (through symlinks and case-insensitive names), not just the same string. */
     function sameFile(a: string, b: string): boolean {
         try {
@@ -195,7 +207,8 @@ export function createServer(opts: ServerOptions): McpServer {
      * checked, then the run itself. A `result` is a call already answered;
      * `nothing` says why there was nothing to write.
      */
-    async function writeOutputs(what: string, args: string[], file: string, strict: boolean | undefined, signal: AbortSignal):
+    async function writeOutputs(what: string, args: string[], file: string, strict: boolean | undefined, signal: AbortSignal,
+        named: { outputPattern?: string; profile?: string; overwrite?: boolean } = {}):
         Promise<{ result: CallToolResult } | { nothing: string } | {
             outputs: { path: string; written: boolean; bytes: number | null }[];
             warnings: string[];
@@ -217,6 +230,8 @@ export function createServer(opts: ServerOptions): McpServer {
             const unsafe = unsafeTarget(p, file);
             if (unsafe) return { result: failure(`Refusing to export: ${unsafe}.`) };
         }
+        const taken = namedOutputProblem(named, planned);
+        if (taken) return { result: failure(taken) };
 
         const started = Date.now();
         const r = await run([...args, ...(strict ? ['--strict'] : []), '--quiet', file],
@@ -267,8 +282,8 @@ export function createServer(opts: ServerOptions): McpServer {
             '(WeasyPrint, themes, cover page, revision table, rebuilt TOC). Returns the files written and any warnings. ' +
             'By default the source document is left untouched; set updateSource to let the export stamp the revision ' +
             'date into it, and release to cut a release (only for a document whose Status is Released). ' +
-            'Re-exporting replaces the previous output of the same revision; an explicit output path that already ' +
-            'exists is only replaced with overwrite.',
+            'Re-exporting replaces the previous output of the same revision; a file that already exists at an explicit ' +
+            'output path, or at the name an outputPattern or a profile gives, is only replaced with overwrite.',
         inputSchema: {
             path: docPath,
             mode, theme, themePath, output, pdfVariant, audience, profile, outputPattern,
@@ -299,7 +314,7 @@ export function createServer(opts: ServerOptions): McpServer {
         if (a.release) args.push('--release');
         if (a.releaseNote) args.push('--release-note', a.releaseNote);
 
-        const written = await writeOutputs('Export', args, file, a.strict, signal);
+        const written = await writeOutputs('Export', args, file, a.strict, signal, a);
         if ('result' in written) return written.result;
         if ('nothing' in written) return text({ exported: false, reason: written.nothing });
         return text({ exported: true, outputs: written.outputs, warnings: written.warnings, sourceUpdated: Boolean(a.updateSource) });
@@ -313,7 +328,7 @@ export function createServer(opts: ServerOptions): McpServer {
             'output paths, and reports what it would write. Renders nothing and writes nothing.',
         inputSchema: {
             path: docPath, mode, theme, themePath, output, pdfVariant, audience, profile, outputPattern,
-            overwrite: z.boolean().optional().describe('Judge output as export_document would with overwrite set.'),
+            overwrite: z.boolean().optional().describe('Judge output, and the name an outputPattern or a profile gives, as export_document would with overwrite set.'),
         },
         annotations: { readOnlyHint: true, openWorldHint: false },
     }, guarded(async (a, signal) => {
@@ -322,10 +337,13 @@ export function createServer(opts: ServerOptions): McpServer {
         if (outputProblem) return failure(outputProblem);
         const r = await run([...renderArgs(a), '--no-bump', '--dry-run', file], { cwd: path.dirname(file), timeoutMs: quickTimeoutMs, signal });
         if (failed(r)) return cliFailure('Validation', r);
-        for (const o of parseWouldWrite(r.stdout)) {
-            const unsafe = unsafeTarget(path.resolve(path.dirname(file), o.path), file);
+        const planned = parseWouldWrite(r.stdout).map(o => path.resolve(path.dirname(file), o.path));
+        for (const p of planned) {
+            const unsafe = unsafeTarget(p, file);
             if (unsafe) return failure(`The export would be refused: ${unsafe}.`);
         }
+        const taken = namedOutputProblem(a, planned);
+        if (taken) return failure(`The export would be refused: ${taken}`);
         return text({
             ok: true,
             wouldWrite: parseWouldWrite(r.stdout),

@@ -107,6 +107,34 @@ describe('platen MCP server', () => {
         }
     });
 
+    it('does not replace a file a pattern or a profile names unless overwrite is set', async () => {
+        const taken = path.join(dir, 'index.html');
+        fs.writeFileSync(taken, 'someone else\'s page');
+        const refused = await call('export_document', { path: 'offer.md', outputPattern: 'index' });
+        assert.ok(refused.isError);
+        assert.match(refused.content[0].text, /already exists\. Pass overwrite: true/);
+        assert.equal(fs.readFileSync(taken, 'utf8'), 'someone else\'s page');
+
+        const dry = await call('validate_document', { path: 'offer.md', outputPattern: 'index' });
+        assert.ok(dry.isError);
+        assert.match(dry.content[0].text, /already exists/);
+
+        fs.writeFileSync(path.join(dir, 'platen-markdown-export.json'),
+            JSON.stringify({ profiles: { site: { outputPattern: 'index' } } }));
+        try {
+            const byProfile = await call('export_document', { path: 'offer.md', profile: 'site' });
+            assert.ok(byProfile.isError);
+            assert.equal(fs.readFileSync(taken, 'utf8'), 'someone else\'s page');
+        } finally {
+            fs.rmSync(path.join(dir, 'platen-markdown-export.json'));
+        }
+
+        const replaced = json(await call('export_document', { path: 'offer.md', outputPattern: 'index', overwrite: true }));
+        assert.equal(replaced.outputs[0].path, taken);
+        assert.ok(fs.readFileSync(taken, 'utf8').includes('<html'));
+        fs.rmSync(taken);
+    });
+
     it('refuses an audience or a pattern the CLI refuses, and output together with outputPattern', async () => {
         const bad = await call('export_document', { path: 'offer.md', audience: 'two words' });
         assert.ok(bad.isError);

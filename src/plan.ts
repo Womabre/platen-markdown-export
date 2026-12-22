@@ -4,6 +4,7 @@ import { ExitError } from './errors';
 import { parseModes } from './cli';
 import { CONFIG, type InfographicIconProvider } from './config';
 import { DEFAULT_THEME } from './theme';
+import { nameSafe } from './output-pattern';
 
 /**
  * Resolution of *what to export where*, separated from the doing of it.
@@ -129,7 +130,10 @@ export function outputPathFor(
         const dir  = path.dirname(htmlFile);
         const ext  = mode === 'html' ? 'html' : 'pdf';
         if (patternName) return path.join(dir, `${patternName}.${ext}`);
-        return path.join(dir, `${base}${revision ? `_Rev${revision}` : ''}${audienceMark ? `_${audienceMark}` : ''}.${ext}`);
+        // The revision is the document's own text: as part of a name it can
+        // hold no path, or `Revision: "/../x"` would write outside the folder.
+        const rev = revision ? nameSafe(String(revision)) : '';
+        return path.join(dir, `${base}${rev ? `_Rev${rev}` : ''}${audienceMark ? `_${audienceMark}` : ''}.${ext}`);
     })();
 
     // A pattern can spell the input's name in another casing or another Unicode

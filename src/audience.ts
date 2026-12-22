@@ -70,7 +70,7 @@ export interface AudienceMarker {
 
 /** Reads what follows the colons of a container, or null when it is not an audience marker. */
 export function parseMarker(params: string): AudienceMarker | null {
-    const m = /^[ \t]*(only|except)(?![\p{L}\p{N}_])(.*)$/iu.exec(params);
+    const m = /^[ \t\u00a0]*(only|except)(?![\p{L}\p{N}_])(.*)$/iu.exec(params);
     if (!m) return null;
     const names = m[2].split(',').map(n => n.trim()).filter(Boolean);
     const bad = names.find(n => !NAME_RE.test(n));
@@ -103,7 +103,8 @@ interface AudienceBlock {
     closed: boolean;
 }
 
-const COLON_RE = /^(:{3,})(.*)$/;
+/** The line may still end in the `\r` of a CRLF file: inside raw HTML it is read as it stands. */
+const COLON_RE = /^(:{3,})(.*?)\r?$/;
 
 /**
  * Makes every `:::` line a block of its own, whatever it says.
@@ -269,7 +270,17 @@ const isBlank = (line: string): boolean => /^[\s>]*$/.test(line);
 const markerPrefix = (line: string): string => line.slice(0, Math.max(0, line.indexOf(':::')));
 
 /** A line that says `::: only` or `::: except`, whatever it stands in. */
-const MARKER_LINE_RE = /^[\s>]*(?:(?:[-*+]|\d{1,9}[.)])\s+)*(:{3,}[ \t]*(?:only|except)(?![\p{L}\p{N}_]).*?)\s*$/iu;
+const MARKER_LINE_RE = /^[\s>]*(?:(?:[-*+]|\d{1,9}[.)])\s+)*(:{3,}[ \t\u00a0]*(?:only|except)(?![\p{L}\p{N}_]).*?)\s*$/iu;
+
+/**
+ * Whether a text has a line that reads as an audience marker.
+ *
+ * For what is put into the document after the filter ran (a variable's value):
+ * a marker that arrives then is found by nothing that filters.
+ */
+export function hasMarkerLine(text: string): boolean {
+    return text.split(/\r?\n/).some(line => MARKER_LINE_RE.test(line));
+}
 
 export interface AudienceFilterOptions {
     /**
@@ -318,7 +329,7 @@ export class AudienceFilter {
         { range = null, separator = AUDIENCE_SEPARATOR }: { range?: { from: number; to: number } | null; separator?: string } = {},
     ): string {
         const lines = body.split('\n');
-        const kept: Array<string | null> = /:{3}[ \t]*(?:only|except)/i.test(body) ? this.cut(body, lines, where, separator) : lines;
+        const kept: Array<string | null> = /:{3}[ \t\u00a0]*(?:only|except)/i.test(body) ? this.cut(body, lines, where, separator) : lines;
         return (range ? kept.slice(range.from - 1, range.to) : kept).filter(l => l !== null).join('\n');
     }
 

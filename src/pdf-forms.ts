@@ -31,7 +31,9 @@ const STATIC_ATTR = 'data-form-static';
  */
 function disarmControls(html: string): string {
     return html
-        .replace(/<input(?=[\s/>])/gi, `<wbr ${STATIC_ATTR}`)
+        // `<isindex>` is not a control, but WeasyPrint's parser rewrites it as
+        // `<form action><input …>` with the attributes it was given.
+        .replace(/<(?:input|isindex)(?=[\s/>])/gi, `<wbr ${STATIC_ATTR}`)
         .replace(/<(?:button|select|textarea)(?=[\s/>])/gi, `<span ${STATIC_ATTR}`)
         .replace(/<\/(?:button|select|textarea)(?=[\s/>])/gi, '</span');
 }

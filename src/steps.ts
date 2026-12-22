@@ -34,13 +34,20 @@ function htmlToken(state: StateCore, content: string, level: number): Token {
     return token;
 }
 
-/** The `[open, inline, close]` of a paragraph holding `children`. */
-function paragraph(state: StateCore, children: Token[], level: number): Token[] {
+/**
+ * The `[open, inline, close]` of a paragraph holding `children`.
+ *
+ * `from` is the block the children were taken out of. The new paragraph keeps
+ * its lines and its text, which is what `--lint` reads a finding's line from
+ * (source-lines.ts): without them an image in a step is reported on the line
+ * of whatever stood before it.
+ */
+function paragraph(state: StateCore, children: Token[], level: number, from?: { map: Token['map']; content: string }): Token[] {
     const open = new state.Token('paragraph_open', 'p', 1);
     const inline = new state.Token('inline', '', 0);
     const close = new state.Token('paragraph_close', 'p', -1);
-    Object.assign(open, { level, block: true });
-    Object.assign(inline, { level: level + 1, block: true, children });
+    Object.assign(open, { level, block: true, map: from?.map ?? null });
+    Object.assign(inline, { level: level + 1, block: true, children, map: from?.map ?? null, content: from?.content ?? '' });
     Object.assign(close, { level, block: true });
     return [open, inline, close];
 }
@@ -63,7 +70,7 @@ function takeImage(state: StateCore, body: Token[], level: number): Token[] {
             body.splice(i, 1);
             const img = new state.Token('html_inline', '', 0);
             img.content = token.content.trim();
-            return [...paragraph(state, [img], level), ...takeCaption(body, i, level)];
+            return [...paragraph(state, [img], level, { map: token.map, content: '' }), ...takeCaption(body, i, level)];
         }
         if (token.type !== 'paragraph_open') continue;
 
@@ -75,7 +82,7 @@ function takeImage(state: StateCore, body: Token[], level: number): Token[] {
         // A linked image moves with its link.
         const linked = children[at - 1]?.type === 'link_open' && children[at + 1]?.type === 'link_close';
         const picked = children.splice(linked ? at - 1 : at, linked ? 3 : 1);
-        const media = paragraph(state, picked, level);
+        const media = paragraph(state, picked, level, { map: inline.map ?? token.map, content: inline.content });
 
         while (isBreak(children[0])) children.shift();
         while (isBreak(children.at(-1))) children.pop();

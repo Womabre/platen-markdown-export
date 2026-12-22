@@ -169,6 +169,10 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **A redline keeps the attributes of a link with the link.** In a changed
   paragraph, `[text](#anchor){.page-ref}` could be cut in two by a revision
   mark, which showed `{.page-ref}` as text and lost the page number.
+- **A `Revision` cannot move the output out of the document's folder.** The
+  default output name took the revision as written, so `Revision: "/../x"` wrote
+  the export somewhere else. It is now made safe for a file name, as the tokens
+  of an output pattern are.
 - **A frontmatter value cannot close the `<style>` block it is written into.**
   A watermark text, a running header or a classification that held `</style>`
   ended the stylesheet there, and what followed was read as HTML. Such a value

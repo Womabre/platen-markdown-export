@@ -71,7 +71,7 @@ function plainText(value: unknown): string {
  * shell-less Windows refuses, no control character, no invisible one that would
  * show the name in another order than it has.
  */
-function nameSafe(text: string): string {
+export function nameSafe(text: string): string {
     return text
         .replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, '')
         .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\p{Cs}\\/<>:"|?*]+/gu, '-')

@@ -626,6 +626,27 @@ describe('main() — --dry-run checks includes and images', () => {
         ].join('\n'));
         await main({ argv: ['--quiet', '--no-bump', '--dry-run', '--strict', file] });
     });
+
+    it('fails a numbered reference to an anchor that does not exist, as the export does', async () => {
+        const file = write('dry-ref', [
+            '---', 'Title: Ref', 'Theme: default', 'Style: Navy', 'Mode: html', '---',
+            '# Heading', '', 'See [](#nope){.ref}.', '',
+        ].join('\n'));
+        await assert.rejects(
+            () => main({ argv: ['--quiet', '--no-bump', '--dry-run', '--strict', file] }),
+            (err: unknown) => err instanceof ExitError && err.exitCode === 6,
+        );
+    });
+
+    it('passes a reference to the caption of a table and of a diagram it has not drawn', async () => {
+        const file = write('dry-ref-ok', [
+            '---', 'Title: Ref', 'Theme: default', 'Style: Navy', 'Mode: html', '---',
+            '# Heading', '', 'See [](#tab-a){.ref} and [](#fig-flow){.ref}.', '',
+            '| a | b |', '|---|---|', '| 1 | 2 |', '', 'Table: Numbers {#tab-a}', '',
+            '```mermaid', 'graph TD; A-->B;', '```', '', 'Figure: Flow {#fig-flow}', '',
+        ].join('\n'));
+        await main({ argv: ['--quiet', '--no-bump', '--dry-run', '--strict', file] });
+    });
 });
 
 // ── executeExport, driven directly ────────────────────────────────────────────

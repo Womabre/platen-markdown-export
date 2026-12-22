@@ -102,6 +102,24 @@ function collectTargets(html: string): Map<string, Target> {
 
 // ── Problems ─────────────────────────────────────────────────────────────────
 
+/**
+ * The ids of `Figure:` and `Table:` paragraphs no caption pass has claimed.
+ *
+ * `--lint` and `--dry-run` draw no diagram, so the caption under a Mermaid or
+ * draw.io fence is still a paragraph when they look. The export makes a
+ * numbered figure of it; a reference to it is not a problem.
+ */
+function waitingCaptions(html: string): Set<string> {
+    const ids = new Set<string>();
+    const open = tagPattern('p');
+    for (let m = open.exec(html); m; m = open.exec(html)) {
+        if (!/^\s*(?:Figure|Table):/.test(html.slice(m.index + m[0].length, m.index + m[0].length + 40))) continue;
+        const id = attrOf(m[0], 'id');
+        if (id) ids.add(decodeEntities(id));
+    }
+    return ids;
+}
+
 export interface RefProblem {
     /** `missing` is the one `--lint` already reports, as `broken-anchor`. */
     kind: 'missing' | 'unlabelled' | 'ambiguous' | 'not-an-anchor';
@@ -114,10 +132,11 @@ export interface RefProblem {
  * Apart from {@link resolveNumberedRefs} because that runs once per output:
  * `--mode pdf,html` would report everything twice.
  */
-export function findRefProblems(html: string): RefProblem[] {
+export function findRefProblems(html: string, options: { diagramsPending?: boolean } = {}): RefProblem[] {
     const refs = findRefs(html);
     if (!refs.length) return [];
     const targets  = collectTargets(html);
+    const waiting  = options.diagramsPending ? waitingCaptions(html) : new Set<string>();
     const problems = new Map<string, RefProblem>();
 
     for (const { id, href, inner } of refs) {
@@ -132,6 +151,7 @@ export function findRefProblems(html: string): RefProblem[] {
         if (!target) {
             problems.set(href, { kind: 'missing', message: `Numbered reference to "#${id}": no element has that id` });
         } else if (target.label === null) {
+            if (waiting.has(id)) continue;
             problems.set(href, { kind: 'unlabelled',
                 message: `Numbered reference to "#${id}": the target is neither a caption nor a heading, so it has no number to show` });
         } else if (target.count > 1) {
@@ -165,7 +185,8 @@ export function resolveNumberedRefs(html: string): string {
         const label = ref.id === null ? null : targets.get(ref.id)?.label ?? null;
         let text = ref.inner;
         if (label === null) text ||= escHtml(ref.id === null ? ref.href : `#${ref.id}`);
-        else if (!` ${textOf(text)}`.endsWith(` ${label}`)) text = [text, label].filter(Boolean).join(' ');
+        // "see figure 3" already says it, in whatever case the sentence wants.
+        else if (!` ${textOf(text)}`.toLowerCase().endsWith(` ${label.toLowerCase()}`)) text = [text, label].filter(Boolean).join(' ');
         out += html.slice(at, ref.start) + ref.tag + text;
         at = ref.end;
     }
