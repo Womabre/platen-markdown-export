@@ -425,6 +425,24 @@ function lowerMarks(body: string, tally: ReviewTally): string {
 }
 
 /**
+ * A document's source as an export for `audience` may hand it on: without the
+ * blocks that audience may not see. When nothing is left out it is the source
+ * unchanged, markers included, so the file can be exported again for another
+ * audience. The frontmatter is never filtered.
+ *
+ * This is what `Attach Source` embeds: a PDF for a customer must not carry, as
+ * an attachment, the text its pages leave out.
+ */
+export function sourceForAudience(source: string, audience: string | null, where: string): string {
+    const { body } = frontMatter(source);
+    // The body is the tail of the file; were it ever not, the whole text is filtered.
+    const head = source.endsWith(body) ? source.slice(0, source.length - body.length) : null;
+    const filter = audienceFilter(audience, { silent: true });
+    const visible = filter.apply(head === null ? source : body, where, { separator: '' });
+    return filter.leftOut === 0 ? source : (head ?? '') + visible;
+}
+
+/**
  * How many review marks an export of this document would find, the documents
  * it includes counted in. Reads them; renders nothing.
  */

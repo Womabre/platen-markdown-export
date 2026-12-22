@@ -15,7 +15,7 @@ import { buildPreviewCover } from './preview-cover';
 import { resolveExportPlan, resolveThemeName, resolveInputPaths, baseNameOf, type ExportPlan } from './plan';
 import { log, logResult }            from './logger';
 import { extractFrontmatter, isReleasedStatus } from './frontmatter';
-import { convertMarkdownToHtml, countReviewMarks } from './markdown';
+import { convertMarkdownToHtml, countReviewMarks, sourceForAudience } from './markdown';
 import { buildUncontrolledCopyCss } from './uncontrolled-copy';
 import { isReviewOverdue, reviewDateWarnings, reviewLintFindings } from './review-date';
 import { openSourceDocument, type SourceDocument } from './source-writeback';
@@ -1120,7 +1120,10 @@ export async function executeExport(o: ExecuteOptions): Promise<ExportResult> {
             const problem = await attachSourceProblem(pdfVariant, supports);
             if (problem) log(problem);
             else {
-                attachment = sourceAttachment(o.markdownFile, source.content);
+                // As this export shows it: what its audience may not read on a
+                // page is not handed over as an attachment either.
+                attachment = sourceAttachment(o.markdownFile,
+                    sourceForAudience(source.content, fm.audience, path.basename(o.markdownFile)));
                 log(`Attaching the source: ${attachment.name}`);
             }
         }

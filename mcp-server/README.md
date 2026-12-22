@@ -41,7 +41,7 @@ or run the CLI's `--setup` once.
 
 | Tool | What it does | Writes |
 |---|---|---|
-| `export_document` | Exports to PDF and/or HTML. Returns the files written and the warnings. | The outputs. The source only with `updateSource`. |
+| `export_document` | Exports to PDF and/or HTML. Returns the files written and the warnings. `audience`, `profile` and `outputPattern` choose who it is for and what the file is called. | The outputs. The source only with `updateSource`. |
 | `validate_document` | Dry run: theme, style, colours, assets, includes, output paths. | Nothing |
 | `inspect_document` | The document's resolved frontmatter as JSON. | Nothing |
 | `list_themes` / `list_styles` / `list_templates` | What `Theme`, `Style` and `create_document`'s `template` accept. | Nothing |

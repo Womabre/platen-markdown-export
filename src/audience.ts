@@ -296,6 +296,9 @@ export class AudienceFilter {
 
     constructor(private readonly audience: string | null, private readonly options: AudienceFilterOptions) {}
 
+    /** How many blocks this filter has taken out so far. */
+    get leftOut(): number { return this.hidden; }
+
     /**
      * `body` without the blocks this audience may not see, and without the
      * markers of the ones it may.

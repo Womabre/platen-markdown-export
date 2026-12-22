@@ -77,6 +77,49 @@ describe('platen MCP server', () => {
         assert.equal(fs.readFileSync(path.join(dir, 'doc.md'), 'utf8'), before);
     });
 
+    it('exports for an audience under a pattern, and the file name says so', async () => {
+        fs.writeFileSync(path.join(dir, 'offer.md'),
+            DOC + '\n::: only internal\nMargin 42.\n:::\n\n::: only customer\nThank you.\n:::\n');
+        const marked = json(await call('export_document', { path: 'offer.md', audience: 'customer' }));
+        assert.equal(marked.outputs[0].path, path.join(dir, 'offer_Rev2_customer.html'));
+        const html = fs.readFileSync(marked.outputs[0].path, 'utf8');
+        assert.ok(html.includes('Thank you.') && !html.includes('Margin 42.'));
+
+        const named = json(await call('export_document', { path: 'offer.md', audience: 'internal', outputPattern: '{name} for {audience}' }));
+        assert.equal(named.outputs[0].path, path.join(dir, 'offer for internal.html'));
+        assert.ok(fs.readFileSync(named.outputs[0].path, 'utf8').includes('Margin 42.'));
+
+        const dry = json(await call('validate_document', { path: 'offer.md', audience: 'customer', outputPattern: '{title}' }));
+        assert.equal(dry.wouldWrite[0].path, path.join(dir, 'MCP Test_customer.html'));
+    });
+
+    it('exports with a profile from the project config', async () => {
+        fs.writeFileSync(path.join(dir, 'platen-markdown-export.json'),
+            JSON.stringify({ profiles: { handout: { audience: 'customer', outputPattern: '{name} ({profile})' } } }));
+        try {
+            const r = json(await call('export_document', { path: 'offer.md', profile: 'handout' }));
+            assert.equal(r.outputs[0].path, path.join(dir, 'offer (handout).html'));
+            const unknown = await call('export_document', { path: 'offer.md', profile: 'nope' });
+            assert.ok(unknown.isError);
+            assert.match(unknown.content[0].text, /handout/);
+        } finally {
+            fs.rmSync(path.join(dir, 'platen-markdown-export.json'));
+        }
+    });
+
+    it('refuses an audience or a pattern the CLI refuses, and output together with outputPattern', async () => {
+        const bad = await call('export_document', { path: 'offer.md', audience: 'two words' });
+        assert.ok(bad.isError);
+        const slash = await call('export_document', { path: 'offer.md', outputPattern: '../{name}' });
+        assert.ok(slash.isError);
+        const dash = await call('export_document', { path: 'offer.md', audience: '--output=x.html' });
+        assert.ok(dash.isError);
+        assert.ok(!fs.existsSync(path.join(dir, 'x.html')));
+        const both = await call('export_document', { path: 'offer.md', mode: ['html'], output: 'o.html', outputPattern: '{name}' });
+        assert.ok(both.isError);
+        assert.match(both.content[0].text, /one of them/);
+    });
+
     it('refuses release without updateSource', async () => {
         const r = await call('export_document', { path: 'doc.md', release: true });
         assert.equal(r.isError, true);

@@ -19,6 +19,10 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   An explicit `output` gets the checks `export_document` gives one.
 - `scaffold_theme`: a new theme folder to edit (`--init-theme`), with the list
   of files written.
+- `export_document` and `validate_document` take `audience`, `profile` and
+  `outputPattern`: who the export is for, a named profile from the project
+  config, and a pattern for the output file name. `output` and `outputPattern`
+  together are refused.
 - The three declare an output schema and return structured content. A path, ref,
   folder or other string argument of theirs that starts with `-` is refused
   before the CLI runs.

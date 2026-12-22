@@ -44,6 +44,15 @@ const output = z.string().min(1).optional()
               'Default: beside the document, named <name>_Rev<revision>.pdf / .html.');
 const pdfVariant = z.string().min(1).optional()
     .describe('Conformance level such as pdf/a-3b or pdf/ua-1. Omit for an ordinary PDF.');
+const audience = z.string().min(1).optional()
+    .describe('Who the export is for: decides which ::: only / ::: except blocks are in the output, and marks the file name. ' +
+              'One word. Overrides the Audience frontmatter.');
+const profile = z.string().min(1).optional()
+    .describe('A named profile from the project config ("profiles" in platen-markdown-export.json): theme, style, mode, ' +
+              'audience and output pattern in one name. The other arguments here win over it.');
+const outputPattern = z.string().min(1).optional()
+    .describe('Pattern for the output file name, without folder or extension, such as "{title} - Rev {revision}". ' +
+              'Tokens: name, title, revision, status, date, audience, profile, lang. Not together with output.');
 const directory = z.string().min(1).optional()
     .describe('Folder whose project config (platen config files above it) decides themes and templates. Default: the server\'s working directory.');
 
@@ -130,8 +139,9 @@ export function createServer(opts: ServerOptions): McpServer {
     }
 
     /** The checks an explicit output gets, shared by export and validate so both answer the same. */
-    function explicitOutputProblem(a: { output?: string; mode?: string[]; overwrite?: boolean }, source: string): string | null {
+    function explicitOutputProblem(a: { output?: string; outputPattern?: string; mode?: string[]; overwrite?: boolean }, source: string): string | null {
         if (!a.output) return null;
+        if (a.outputPattern) return 'output names the file and outputPattern names it too: pass one of them.';
         const target = abs(a.output);
         if (a.mode?.length !== 1) return 'output names one file, so it needs mode with exactly one value.';
         const ext = a.mode[0] === 'html' ? '.html' : '.pdf';
@@ -165,8 +175,15 @@ export function createServer(opts: ServerOptions): McpServer {
         return out;
     }
 
-    function renderArgs(a: { mode?: string[]; theme?: string; themePath?: string[]; output?: string; pdfVariant?: string }): string[] {
+    function renderArgs(a: {
+        mode?: string[]; theme?: string; themePath?: string[]; output?: string; pdfVariant?: string;
+        audience?: string; profile?: string; outputPattern?: string;
+    }): string[] {
         const out = themeArgs(a);
+        // Each follows a flag that takes a value, so the CLI reads it as that value whatever it starts with.
+        if (a.profile) out.push('--profile', a.profile);
+        if (a.audience) out.push('--audience', a.audience);
+        if (a.outputPattern) out.push('--output-pattern', a.outputPattern);
         if (a.mode) out.push('--mode', a.mode.join(','));
         if (a.output) out.push('--output', abs(a.output));
         if (a.pdfVariant) out.push('--pdf-variant', a.pdfVariant);
@@ -254,7 +271,7 @@ export function createServer(opts: ServerOptions): McpServer {
             'exists is only replaced with overwrite.',
         inputSchema: {
             path: docPath,
-            mode, theme, themePath, output, pdfVariant,
+            mode, theme, themePath, output, pdfVariant, audience, profile, outputPattern,
             dpi: z.number().int().min(36).max(2400).optional().describe('WeasyPrint DPI. Default 300.'),
             strict: z.boolean().optional().describe('Fail when the export raised any warning. The files are still written.'),
             updateSource: z.boolean().optional()
@@ -295,7 +312,7 @@ export function createServer(opts: ServerOptions): McpServer {
             'Dry-run an export: checks the theme, style, colours, assets, includes, Mermaid/WeasyPrint availability and ' +
             'output paths, and reports what it would write. Renders nothing and writes nothing.',
         inputSchema: {
-            path: docPath, mode, theme, themePath, output, pdfVariant,
+            path: docPath, mode, theme, themePath, output, pdfVariant, audience, profile, outputPattern,
             overwrite: z.boolean().optional().describe('Judge output as export_document would with overwrite set.'),
         },
         annotations: { readOnlyHint: true, openWorldHint: false },
