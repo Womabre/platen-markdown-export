@@ -223,6 +223,17 @@ describe('scaffoldTheme — what it refuses', () => {
         assert.equal(fs.readFileSync(target, 'utf8'), 'x');
     });
 
+    it('refuses a symlink that points nowhere with code 2 and leaves the link in place', { skip: process.platform === 'win32' }, () => {
+        // `stat` follows the link and calls the path absent; the scaffold then
+        // failed to create the folder and removed the link while cleaning up.
+        const { parent } = sandbox();
+        const target = path.join(parent, 'dangling');
+        fs.symlinkSync(path.join(parent, 'does-not-exist'), target);
+        assert.equal(exitCodeOf(() => scaffoldTheme(target)), 2);
+        assert.ok(fs.lstatSync(target).isSymbolicLink(), 'the link is still there');
+        assert.equal(fs.readlinkSync(target), path.join(parent, 'does-not-exist'));
+    });
+
     it('gives code 3 for a missing parent folder and creates nothing', () => {
         const { root } = sandbox();
         const code = exitCodeOf(() => scaffoldTheme(path.join(root, 'no', 'such', 'acme-brand')));

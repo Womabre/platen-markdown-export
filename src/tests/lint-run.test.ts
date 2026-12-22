@@ -6,7 +6,7 @@ import * as path from 'path';
 import { main } from '../index';
 import { parseArgs } from '../cli';
 import { ExitError } from '../errors';
-import { warningCount } from '../logger';
+import { resetWarnings, warningCount } from '../logger';
 
 /** `--lint` through the CLI parser and through `main()`, in-process. */
 
@@ -60,6 +60,24 @@ describe('parseArgs --lint', () => {
 
 describe('main() --lint', () => {
     const BAD = '## One\n\n#### Skipped\n\n![](x.png) and [gone](#nowhere).\n';
+
+    it('does not report a stale table of contents entry, which the export rebuilds', async () => {
+        // The list still names the heading's old anchor. An export rebuilds the
+        // list from the headings, so no output carries the broken link.
+        const file = write('stale-toc.md',
+            '## Contents\n\n- [Old name](#old-name)\n- [Two](#two)\n\n## New name\n\nText.\n\n## Two\n\nMore.\n');
+        resetWarnings();
+        await main({ argv: ['--quiet', '--lint', file] });
+        assert.equal(warningCount(), 0);
+    });
+
+    it('still reports a broken link in the text of a document that has a table of contents', async () => {
+        const file = write('toc-and-broken.md',
+            '## Contents\n\n- [One](#one)\n\n## One\n\nSee [gone](#nowhere).\n');
+        resetWarnings();
+        await main({ argv: ['--quiet', '--lint', file] });
+        assert.equal(warningCount(), 1);
+    });
 
     it('reports each finding as a warning that names its rule', async () => {
         const file = write('bad.md', BAD);

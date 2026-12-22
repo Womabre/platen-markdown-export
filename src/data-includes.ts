@@ -89,12 +89,14 @@ export function sniffDelimiter(text: string): string {
  * cell, the backtick that would start code, the brace markdown-it-attrs would
  * take as attributes, `{{Name}}` that would be substituted as a variable, and
  * a `<` that would start a tag. A line break inside a quoted field becomes
- * `<br>`, since a table row cannot span lines.
+ * `<br>`, since a table row cannot span lines. A lone carriage return is a line
+ * break too: markdown-it reads one as the end of the line, so it would end the
+ * row as surely as a newline.
  */
 export function escapeCell(field: string): string {
     return field.trim()
         .replace(/[!-/:-@[-`{-~]/g, ch => `\\${ch}`)
-        .replace(/\r?\n/g, '<br>');
+        .replace(/\r\n?|\n/g, '<br>');
 }
 
 /** Whether a column holds only numbers, and so reads better right-aligned. */
@@ -116,7 +118,10 @@ function isNumericColumn(rows: string[][], column: number): boolean {
 export function tableFromDelimited(text: string, delimiter: string): { markdown: string; rows: number } | null {
     const records = parseDelimited(text, delimiter);
     if (!records.length) return null;
-    const width = Math.max(...records.map(r => r.length));
+    // A loop, not `Math.max(...lengths)`: a spread of a few hundred thousand
+    // rows overflows the call stack.
+    let width = 0;
+    for (const record of records) if (record.length > width) width = record.length;
     const [header, ...rows] = records;
     const line = (cells: string[]): string =>
         `| ${Array.from({ length: width }, (_, i) => escapeCell(cells[i] ?? '')).join(' | ')} |`;
@@ -139,6 +144,25 @@ export function sliceDataLines(text: string, range: { from: number; to: number }
 // ── Variables File ────────────────────────────────────────────────────────────
 
 /**
+ * The one YAML document in `text`, without its document markers.
+ *
+ * A YAML file may open with `---` and close with `...`, and many do. Wrapped as
+ * a frontmatter block unchanged, that opening `---` would read as the END of
+ * the block: an empty mapping, every value lost, and nothing said. A marker
+ * anywhere else starts a second document, which a variables file cannot mean.
+ */
+function yamlDocument(text: string): string {
+    const lines = text.split(/\r?\n/);
+    const isMarker = (line: string | undefined): boolean => /^(---|\.\.\.)\s*$/.test(line ?? '');
+    while (lines.length && lines[lines.length - 1]!.trim() === '') lines.pop();
+    if (/^---\s*$/.test(lines[0] ?? '')) lines.shift();
+    if (isMarker(lines[lines.length - 1])) lines.pop();
+    if (lines.some(isMarker))
+        throw new Error('it holds more than one YAML document; a variables file is one mapping');
+    return lines.join('\n');
+}
+
+/**
  * Reads the mapping a `Variables File` holds: JSON for `.json`, YAML otherwise.
  *
  * YAML is parsed by wrapping the text as a frontmatter block, so the reader is
@@ -150,7 +174,7 @@ export function readVariablesFile(file: string): Record<string, unknown> {
     const text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
     const parsed: unknown = path.extname(file).toLowerCase() === '.json'
         ? JSON.parse(text)
-        : frontMatter(`---\n${text}\n---\n`).attributes;
+        : frontMatter(`---\n${yamlDocument(text)}\n---\n`).attributes;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
         throw new Error('it must hold a mapping of names to values');
     return parsed as Record<string, unknown>;

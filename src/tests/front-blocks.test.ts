@@ -89,6 +89,14 @@ describe('the sign-off table', () => {
         assert.equal(buildApprovalsBlock([], 'en'), '');
         assert.doesNotMatch(buildApprovalsBlock([{ role: 'A', name: 'B', date: 'C' }], 'en'), /\n\s*\n/);
     });
+
+    it('holds no blank line even when a value has one', () => {
+        const html = buildApprovalsBlock([{ role: 'A', name: 'line one\n\n# heading\r\n\r\nend', date: 'C' }], 'en');
+        assert.doesNotMatch(html, /\n\s*\n/);
+        assert.match(html, /<td>line one # heading end<\/td>/);
+        assert.doesNotMatch(buildRegisterBlock(
+            [{ file: '/x/a.md', title: 'T\n\n# x', revision: '1', status: 'S', date: 'D' }], 'en'), /\n\s*\n/);
+    });
 });
 
 describe('where the sign-off table goes', () => {
@@ -108,6 +116,18 @@ describe('where the sign-off table goes', () => {
         assert.ok(ascending(order(html, '<nav class="toc">', 'id="sign-off"', 'doc-approvals')));
         assert.equal(html.split('doc-approvals').length - 1, 1);
         assert.doesNotMatch(html, /\[!approvals\]/);
+    });
+
+    it('keeps a multi-line value inside its cell where [!approvals] stands', async () => {
+        // A blank line ends an HTML block in Markdown: without the value on one
+        // line, the rest of it would be parsed as a heading and a link.
+        const fm = 'Approvals:\n    - Role: Prepared\n      Name: |\n        line one\n\n        # injected {#evil}\n        **bold** [click](https://example.com)\n      Date: 2026-12-01';
+        const html = await finished(fm, `${BODY}\n## Sign-off\n\n[!approvals]\n\nAfter.\n`);
+        assert.doesNotMatch(html, /id="evil"/);
+        assert.doesNotMatch(html, /<a href="https:\/\/example\.com"/);
+        const table = /<div class="doc-block doc-approvals">[\s\S]*?<\/div>/.exec(html)![0];
+        assert.match(table, /line one # injected \{#evil\} \*\*bold\*\*/);
+        assert.match(table, /<\/table>\s*<\/div>$/);
     });
 
     it('leaves [!approvals] inside a code fence alone', async () => {
@@ -189,6 +209,12 @@ describe('Document Register', () => {
     it('falls back to the first heading, then to the file name', () => {
         assert.equal(describeIncludedDocument('/x/b.md', {}, 'Intro\n\n## Test plan {#tp}\n').title, 'Test plan');
         assert.equal(describeIncludedDocument('/x/my-doc.md', {}, 'No heading.\n').title, 'my-doc');
+    });
+
+    it('does not take a comment in a code fence for the heading', () => {
+        const body = 'Run this:\n\n```sh\n# install first\nmake\n```\n\n~~~~\n# also not\n~~~~\n\n## Real title\n';
+        assert.equal(describeIncludedDocument('/x/b.md', {}, body).title, 'Real title');
+        assert.equal(describeIncludedDocument('/x/only.md', {}, '```sh\n# x\n```\n').title, 'only');
     });
 
     it('lists each document included whole, in reading order, and nothing else', async () => {

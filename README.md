@@ -27,11 +27,11 @@ The repository's `Dockerfile` builds an image with everything an export needs be
 
 ```sh
 docker build -t platen-markdown-export .
-docker run --rm -v "$PWD:/work" platen-markdown-export report.md
-docker run --rm -v "$PWD:/work" --user "$(id -u):$(id -g)" platen-markdown-export --mode pdf,html --no-bump report.md
+docker run --rm -v "$PWD:/work" --user "$(id -u):$(id -g)" platen-markdown-export report.md
+docker run --rm -v "$PWD:/work" --user "$(id -u):$(id -g)" -e TZ=Europe/Amsterdam platen-markdown-export --mode pdf,html report.md
 ```
 
-The working directory inside the container is `/work`, so mount the folder that holds the document and everything it includes there. The image runs as an unprivileged user; on Linux pass `--user "$(id -u):$(id -g)"` so the output is owned by you. The draw.io desktop app is not in the image, so a `.drawio` reference is a warning, as on any machine without it. No image is published to a registry: build it from the tag you want to run. It is a large image, about 2.7 GB, most of it Chromium and its libraries.
+The working directory inside the container is `/work`, so mount the folder that holds the document and everything it includes there. The image runs as an unprivileged user. `--user "$(id -u):$(id -g)"` makes it run as you, so it can write into the mounted folder and the output is yours; on Linux the export fails without it unless your user id happens to be 1000. The container's clock is UTC: pass `-e TZ=...` so the date an export stamps on a revision is your date, or use `--no-bump`. The draw.io desktop app is not in the image, so a `.drawio` reference is a warning, as on any machine without it. No image is published to a registry: build it from the tag you want to run. It is a large image, about 2.7 GB, most of it Chromium and its libraries.
 
 ### In GitHub Actions
 
@@ -59,6 +59,8 @@ The repository is also an action. It builds the CLI from the ref you pin, instal
 | `theme-path` | | Extra folders to search for themes, one per line (`--theme-path`) |
 | `strict` | `true` | Fail the step when an export raises a warning (`--strict`) |
 | `lint` | `false` | Lint each document before exporting it (`--lint`); with `strict`, a finding fails the step |
+| `lint-skip` | | Lint rules to leave out, comma-separated (`--lint-skip`) |
+| `weasyprint-version` | `70.0` | The WeasyPrint release to install from PyPI |
 | `mermaid` | `true` | Install Chromium for Mermaid diagrams; `false` saves the download |
 | `args` | | Further flags for every export, one per line |
 

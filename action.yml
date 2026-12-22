@@ -32,6 +32,14 @@ inputs:
     description: Lint each document before it is exported (the --lint flag). With `strict`, a finding fails the step.
     required: false
     default: 'false'
+  lint-skip:
+    description: Lint rules to leave out, comma-separated (the --lint-skip flag). Only read when `lint` is 'true'.
+    required: false
+    default: ''
+  weasyprint-version:
+    description: The WeasyPrint release to install from PyPI. Pinned so the same ref of this action renders the same PDF next year.
+    required: false
+    default: '70.0'
   mermaid:
     description: Install Chromium, which rendering Mermaid diagrams needs. Set to 'false' to save the download when no document has one.
     required: false
@@ -69,11 +77,17 @@ runs:
     # behind, and its fontTools cannot subset every icon font a document embeds.
     - name: Install WeasyPrint
       shell: bash
+      env:
+        PLATEN_WEASYPRINT_VERSION: ${{ inputs.weasyprint-version }}
       run: |
+        if ! [[ "$PLATEN_WEASYPRINT_VERSION" =~ ^[0-9][0-9A-Za-z.]*$ ]]; then
+          echo "::error::weasyprint-version must be a version number such as 70.0."
+          exit 1
+        fi
         sudo apt-get update
         sudo apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 python3-venv
         python3 -m venv "$RUNNER_TEMP/platen-weasyprint"
-        "$RUNNER_TEMP/platen-weasyprint/bin/pip" install --quiet weasyprint
+        "$RUNNER_TEMP/platen-weasyprint/bin/pip" install --quiet "weasyprint==$PLATEN_WEASYPRINT_VERSION"
         echo "$RUNNER_TEMP/platen-weasyprint/bin" >> "$GITHUB_PATH"
         "$RUNNER_TEMP/platen-weasyprint/bin/weasyprint" --version
 
@@ -96,6 +110,7 @@ runs:
         PLATEN_THEME_PATH: ${{ inputs.theme-path }}
         PLATEN_STRICT: ${{ inputs.strict }}
         PLATEN_LINT: ${{ inputs.lint }}
+        PLATEN_LINT_SKIP: ${{ inputs.lint-skip }}
         PLATEN_ARGS: ${{ inputs.args }}
       run: |
         set -euo pipefail
@@ -111,12 +126,15 @@ runs:
         [ -n "$PLATEN_MODE" ] && export_flags+=(--mode "$PLATEN_MODE")
         while IFS= read -r -d '' arg;  do export_flags+=("$arg"); done < <(lines "$PLATEN_ARGS")
 
+        lint_flags=(--lint "${flags[@]}")
+        [ -n "$PLATEN_LINT_SKIP" ] && lint_flags+=(--lint-skip "$PLATEN_LINT_SKIP")
+
         count=0
         while IFS= read -r -d '' file; do
           count=$((count + 1))
           if [ "$PLATEN_LINT" = "true" ]; then
             echo "::group::Lint $file"
-            node "$PLATEN_CLI" --lint "${flags[@]}" -i "$file"
+            node "$PLATEN_CLI" "${lint_flags[@]}" -i "$file"
             echo "::endgroup::"
           fi
           echo "::group::Export $file"

@@ -230,9 +230,12 @@ export function scaffoldTheme(targetDir: string): ScaffoldResult {
         throw new ExitError(`Cannot create theme "${name}": the folder ${parent} does not exist.`, 3);
     }
 
+    // `lstat`, not `stat`: a symlink that points nowhere IS something at this
+    // path, and `stat` would report it as absent. The scaffold would then fail
+    // to create the folder and, cleaning up, remove a link it never made.
     let targetExists = false;
     try {
-        const stat = fs.statSync(dir);
+        const stat = fs.lstatSync(dir);
         targetExists = true;
         if (!stat.isDirectory())
             throw new ExitError(`Cannot create theme "${name}": ${dir} exists and is not a directory.`, 2);
@@ -248,12 +251,21 @@ export function scaffoldTheme(targetDir: string): ScaffoldResult {
     const sourceFiles = collectSourceFiles(source);
 
     const written: string[] = [];
+    // What this call made, so a failure removes that and nothing else.
+    let createdTarget = false;
+    const createdDirs: string[] = [];
     try {
-        if (!targetExists) fs.mkdirSync(dir);
+        if (!targetExists) {
+            // Not recursive: it throws when something appeared at the path since
+            // the check above, and then the folder is not this call's to remove.
+            fs.mkdirSync(dir);
+            createdTarget = true;
+        }
 
         const put = (rel: string, data: string | { copyFrom: string }): void => {
             const to = path.join(dir, ...rel.split('/'));
-            fs.mkdirSync(path.dirname(to), { recursive: true });
+            const first = fs.mkdirSync(path.dirname(to), { recursive: true });
+            if (first) createdDirs.push(first);
             if (typeof data === 'string') writeFileAtomic(to, data);
             else fs.copyFileSync(data.copyFrom, to, fs.constants.COPYFILE_EXCL);
             written.push(rel);
@@ -278,10 +290,14 @@ export function scaffoldTheme(targetDir: string): ScaffoldResult {
         }
     } catch (err) {
         // Only what this call made: the folder when it created it, otherwise
-        // the files it had written into the empty folder it was given.
+        // the files and subfolders it had put into the empty folder it was given.
         try {
-            if (!targetExists) fs.rmSync(dir, { recursive: true, force: true });
-            else for (const rel of written) fs.rmSync(path.join(dir, ...rel.split('/')), { force: true });
+            if (createdTarget) {
+                fs.rmSync(dir, { recursive: true, force: true });
+            } else if (targetExists) {
+                for (const rel of written) fs.rmSync(path.join(dir, ...rel.split('/')), { force: true });
+                for (const made of createdDirs.reverse()) fs.rmSync(made, { recursive: true, force: true });
+            }
         } catch { /* best-effort cleanup */ }
         throw err;
     }

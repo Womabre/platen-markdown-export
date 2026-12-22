@@ -573,9 +573,13 @@ async function reportLint(o: {
     if (!fs.existsSync(o.isMarkdownInput ? o.inputFile : o.htmlFile))
         throw new ExitError(`${o.isMarkdownInput ? 'Markdown' : 'HTML'} file not found: ${o.isMarkdownInput ? o.inputFile : o.htmlFile}`, 3);
 
-    const html = o.isMarkdownInput
+    const rendered = o.isMarkdownInput
         ? applyCaptions(await convertMarkdownToHtml(o.inputFile, o.source?.content, o.fm), o.fm.lang)
         : fs.readFileSync(o.htmlFile, 'utf8');
+    // The table of contents as the export will leave it, not as it was typed:
+    // an export rebuilds the list from the headings, so an entry that went
+    // stale when a heading was renamed is not a broken link in any output.
+    const html = rebuildToc(injectTocWrapper(rendered), o.fm.tocDepth);
 
     const findings = lintRenderedHtml(html, o.skip);
     for (const f of findings) log(`WARNING: lint(${f.rule}): ${f.message}`);

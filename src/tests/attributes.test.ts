@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { attrOf, setAttr, attrValues, findTags, tagWithAttrValue } from '../attributes';
+import { attrOf, hasAttr, setAttr, attrValues, findTags, tagWithAttrValue } from '../attributes';
 
 /**
  * The regression suite for a bug that shipped six times.
@@ -96,6 +96,29 @@ describe('setAttr', () => {
     it('inserts a $& value verbatim on the absent-attribute path too', () => {
         assert.equal(setAttr('<img alt="x">', 'title', 'Q1 $& Q2'),
                      '<img title="Q1 $& Q2" alt="x">');
+    });
+});
+
+describe('hasAttr', () => {
+    it('sees an attribute with a value in any spelling, and one without a value', () => {
+        assert.ok(hasAttr('<table data-generated>', 'data-generated'));
+        assert.ok(hasAttr('<table data-generated class="x">', 'data-generated'));
+        assert.ok(hasAttr('<table data-generated/>', 'data-generated'));
+        assert.ok(hasAttr('<table data-generated="list">', 'data-generated'));
+        assert.ok(hasAttr("<a id='x'>", 'id'));
+        assert.ok(hasAttr('<a ID=x>', 'id'));
+    });
+
+    it('matches the name whole', () => {
+        assert.ok(!hasAttr('<a data-id="x">', 'id'));
+        assert.ok(!hasAttr('<table data-generated-by="x">', 'data-generated'));
+        assert.ok(!hasAttr('<table>', 'data-generated'));
+    });
+
+    it('does not take a name inside a quoted value for an attribute', () => {
+        assert.ok(!hasAttr('<table title="see data-generated here">', 'data-generated'));
+        assert.ok(!hasAttr("<a title=' id '>", 'id'));
+        assert.ok(hasAttr('<a title="no id here" id="real">', 'id'));
     });
 });
 

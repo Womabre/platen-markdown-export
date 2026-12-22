@@ -141,6 +141,26 @@ describe('a data cell is text, never markup', () => {
     it('escapes every ASCII punctuation character and turns a line break into <br>', () => {
         assert.equal(escapeCell(' a|b `c` '), 'a\\|b \\`c\\`');
         assert.equal(escapeCell('two\nlines'), 'two<br>lines');
+        assert.equal(escapeCell('two\r\nlines'), 'two<br>lines');
+        assert.equal(escapeCell('two\rlines'), 'two<br>lines', 'a lone CR ends a line in markdown-it');
+    });
+
+    it('keeps a cell with a lone carriage return in its own row', async () => {
+        // markdown-it reads a bare CR as a line break, so an unescaped one ends
+        // the row, and four spaces after it would start a code block.
+        write('cr.csv', 'Kind,Value\n"a\rb    | c",x\n"p\r    q",y\nlast,z\n');
+        const html = await render('Intro.\n\n[!include](cr.csv)');
+        const rows = cells(html);
+        assert.equal(rows.length, 4, `four records, four rows: ${JSON.stringify(rows)}`);
+        for (const row of rows) assert.equal(row.length, 2, JSON.stringify(row));
+        assert.equal(rows[1]![0], 'a<br>b    | c');
+        assert.match(rows[2]![0]!, /^p<br>\s*q$/);
+        assert.doesNotMatch(html, /<pre/);
+    });
+
+    it('renders a file with a very large number of rows', () => {
+        const text = `a,b\n${'1,2\n'.repeat(200_000)}`;
+        assert.equal(tableFromDelimited(text, ',')!.rows, 200_000);
     });
 
     it('cannot break the table, start code, a tag, attributes, a link or a variable', async () => {
@@ -221,6 +241,36 @@ describe('Variables File', () => {
         const file = write('list.json', '[1, 2]');
         resetWarnings();
         const fm = extractFrontmatter(path.join(dir, 'doc.md'), doc('Variables File: list.json'));
+        assert.deepEqual(fm.variables, {});
+        assert.equal(fm.variablesFile, file);
+        assert.equal(warningCount(), 1);
+    });
+
+    it('reads a YAML file that opens with the document marker', () => {
+        // Wrapped as frontmatter unchanged, the leading `---` reads as the END of
+        // the block: an empty mapping and every placeholder shipped as written.
+        assert.deepEqual(readVariablesFile(write('marker.yaml', '---\nCustomer: Acme\nCity: Borne\n')),
+            { Customer: 'Acme', City: 'Borne' });
+        assert.deepEqual(readVariablesFile(write('markers.yaml', '---\r\nCustomer: Acme\r\n...\r\n\r\n')),
+            { Customer: 'Acme' });
+        assert.deepEqual(readVariablesFile(write('closed.yaml', '# shared\nCustomer: Acme\n---\n')),
+            { Customer: 'Acme' });
+    });
+
+    it('refuses a file that holds a second YAML document, instead of reading half of it', () => {
+        assert.throws(() => readVariablesFile(write('two.yaml', 'Customer: Acme\n---\nCity: Borne\n')),
+            /more than one YAML document/);
+    });
+
+    it('keeps a value that merely contains dashes', () => {
+        assert.deepEqual(readVariablesFile(write('dashes.yaml', 'Rule: "---"\nNote: a --- b\n')),
+            { Rule: '---', Note: 'a --- b' });
+    });
+
+    it('warns about a file that holds no value, so --strict refuses the export', () => {
+        const file = write('empty.yaml', '# nothing yet\n');
+        resetWarnings();
+        const fm = extractFrontmatter(path.join(dir, 'doc.md'), doc('Variables File: empty.yaml'));
         assert.deepEqual(fm.variables, {});
         assert.equal(fm.variablesFile, file);
         assert.equal(warningCount(), 1);

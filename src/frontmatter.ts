@@ -206,10 +206,11 @@ function parseApprovals(raw: unknown): ApprovalEntry[] {
  * The `{{Name}}` values a `Variables File` holds, and the file they came from.
  *
  * The path is resolved against the document's own directory. A file that is
- * missing or does not hold a mapping is a warning and no values: the
- * placeholders then stay in the body, where `applyVariables` reports each one,
- * so `--strict` refuses the export instead of shipping holes. `file` is set
- * whenever the path names a readable file, so `--watch` follows it.
+ * missing, does not hold a mapping, or holds no value at all is a warning and
+ * no values, so `--strict` refuses the export instead of shipping the
+ * placeholders as written. The warning is raised here, not left to
+ * `applyVariables`: that only runs when there is at least one value. `file` is
+ * set whenever the path names a readable file, so `--watch` follows it.
  */
 function loadVariablesFile(raw: unknown, baseDir: string): { values: Record<string, string>; file: string | null } {
     const none = { values: {}, file: null };
@@ -222,7 +223,9 @@ function loadVariablesFile(raw: unknown, baseDir: string): { values: Record<stri
         return none;
     }
     try {
-        return { values: parseVariables(readVariablesFile(file)), file };
+        const values = parseVariables(readVariablesFile(file));
+        if (!Object.keys(values).length) log(`WARNING: Variables File holds no values: ${file}`);
+        return { values, file };
     } catch (err) {
         log(`WARNING: Variables File could not be read (${(err as Error).message}): ${file}`);
         return { values: {}, file };

@@ -45,12 +45,23 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Container image and GitHub Action.** A `Dockerfile` that builds an image
   with WeasyPrint, Chromium and fonts, running as an unprivileged user, and an
   `action.yml` that exports documents on a Linux runner (inputs: `files`,
-  `mode`, `theme`, `theme-path`, `strict`, `lint`, `mermaid`, `args`). No
+  `mode`, `theme`, `theme-path`, `strict`, `lint`, `lint-skip`,
+  `weasyprint-version`, `mermaid`, `args`). No
   image is published to a registry.
+- **`hasAttr` in `attributes.ts`**, for "does this tag carry the attribute at
+  all": it sees the valueless spelling `attrOf` cannot, and ignores a name that
+  only appears inside a quoted value.
 - **`Variables File`.** A frontmatter key naming a JSON or YAML file of
   `{{Name}}` values, relative to the document. The document's own `Variables`
   win name by name, a missing or malformed file is a warning, and `--watch`
   follows the file.
+
+### Changed
+
+- **An include of a `.csv` or `.tsv` file now renders a table.** Before 1.8.0
+  `[!include](parts.csv)` quoted the file as a code block. A document that
+  relied on that keeps it by naming the language:
+  `[!include](parts.csv "csv")`.
 
 ## [1.7.0] - 2026-12-18
 

@@ -26,6 +26,18 @@ export const REGISTER_CLOSE  = '<!--/platen:register-->';
 export const APPROVALS_DIRECTIVE = /^[ \t]*\[!approvals\][ \t]*$/im;
 
 /**
+ * One table cell's text: escaped, and on one line.
+ *
+ * The line matters as much as the escaping. The sign-off table can replace an
+ * `[!approvals]` directive in the Markdown body, where a blank line ends an
+ * HTML block: a value written as a YAML block scalar with an empty line in it
+ * would close the table early, and what follows would be read as Markdown.
+ */
+function cell(value: string): string {
+    return escHtml(value.replace(/\s*[\r\n]+\s*/g, ' ').trim());
+}
+
+/**
  * The sign-off table. The last column is left empty on purpose: it is where a
  * signature goes on paper.
  *
@@ -38,7 +50,7 @@ export function buildApprovalsBlock(approvals: ApprovalEntry[], lang: string): s
     if (!approvals.length) return '';
     const l = documentLabels(lang);
     const rows = approvals.map(a =>
-        `<tr><td>${escHtml(a.role)}</td><td>${escHtml(a.name)}</td><td>${escHtml(a.date)}</td>`
+        `<tr><td>${cell(a.role)}</td><td>${cell(a.name)}</td><td>${cell(a.date)}</td>`
         + '<td class="approval-signature"></td></tr>').join('\n');
     return '<div class="doc-block doc-approvals">\n'
          + `<p class="doc-block-heading">${escHtml(l.approvalsHeading)}</p>\n`
@@ -77,7 +89,10 @@ export function describeIncludedDocument(file: string, attributes: unknown, body
     const info = reader(at('Document Info'));
     const rows = at('Revisions');
     const last = reader(Array.isArray(rows) ? rows.at(-1) : undefined);
-    const heading = /^#{1,6}[ \t]+(.+?)[ \t]*$/m.exec(body)?.[1]?.replace(/[ \t]*\{[^}]*\}$/, '');
+    // Fenced blocks are dropped first: a `# comment` in a shell example is not
+    // the document's heading.
+    const prose   = body.replace(/^[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?^[ \t]*\1[`~]*[ \t]*$/gm, '');
+    const heading = /^#{1,6}[ \t]+(.+?)[ \t]*$/m.exec(prose)?.[1]?.replace(/[ \t]*\{[^}]*\}$/, '');
     return {
         file,
         title:    scalarText(at('Title')) || heading || path.basename(file, path.extname(file)),
@@ -95,8 +110,8 @@ export function buildRegisterBlock(documents: IncludedDocument[], lang: string):
     if (!documents.length) return '';
     const l = documentLabels(lang);
     const rows = documents.map(d =>
-        `<tr><td>${escHtml(d.title)}</td><td>${escHtml(d.revision)}</td>`
-        + `<td>${escHtml(d.status)}</td><td>${escHtml(d.date)}</td></tr>`).join('\n');
+        `<tr><td>${cell(d.title)}</td><td>${cell(d.revision)}</td>`
+        + `<td>${cell(d.status)}</td><td>${cell(d.date)}</td></tr>`).join('\n');
     return '<div class="doc-block doc-register">\n'
          + `<p class="doc-block-heading">${escHtml(l.registerHeading)}</p>\n`
          + '<table data-generated class="doc-block-table">\n'

@@ -68,6 +68,20 @@ export function attrOf(tag: string, name: string): string | null {
 }
 
 /**
+ * Whether `tag` carries the attribute `name` at all, with a value or without
+ * one (`<table data-generated>`). `attrOf` answers null for the valueless
+ * spelling, so a caller that only asks "is it there" uses this.
+ *
+ * Quoted values are emptied first, so a name that merely appears inside one
+ * (`title="see data-generated"`) is not taken for an attribute. The leading
+ * `\s` keeps the name whole, as in {@link attrPattern}.
+ */
+export function hasAttr(tag: string, name: string): boolean {
+    const bare = tag.replace(/"[^"]*"|'[^']*'/g, '""');
+    return new RegExp(`\\s${name}(?=[\\s=/>])`, 'i').test(bare);
+}
+
+/**
  * Replaces `name`'s value in `tag`, normalising to a double-quoted attribute.
  *
  * The value goes through {@link literal}, so a data URI or a caption containing

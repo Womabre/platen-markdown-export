@@ -1,4 +1,4 @@
-import { attrOf } from './attributes';
+import { attrOf, hasAttr } from './attributes';
 import { ExitError } from './errors';
 
 /**
@@ -75,14 +75,6 @@ function tokenize(masked: string): Tag[] {
         start:   m.index,
         end:     m.index + m[0].length,
     }));
-}
-
-/**
- * Whether a tag carries `name`, valueless (`<table data-generated>`) or valued.
- * `attrOf` only sees `name=value`, so the valueless spelling needs its own test.
- */
-function hasAttr(tag: string, name: string): boolean {
-    return attrOf(tag, name) !== null || new RegExp(`\\s${name}(?=[\\s=/>])`, 'i').test(tag);
 }
 
 function classesOf(tag: string): string[] {
