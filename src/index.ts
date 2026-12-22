@@ -15,6 +15,7 @@ import { resolveExportPlan, resolveThemeName, resolveInputPaths, type ExportPlan
 import { log, logResult }            from './logger';
 import { extractFrontmatter, isReleasedStatus } from './frontmatter';
 import { convertMarkdownToHtml } from './markdown';
+import { isReviewOverdue, reviewDateWarnings, reviewLintFindings } from './review-date';
 import { openSourceDocument, type SourceDocument } from './source-writeback';
 import { inlineImages, injectLogoElements, checkLocalImages, type PageGeometry } from './images';
 import { buildCoverPage, buildHtmlBanner, HTML_BANNER_CSS, buildStyleOverrideCss, resolveStyleMainColor, validateDocumentColors } from './cover';
@@ -568,6 +569,7 @@ async function reportLint(o: {
     fm: FrontmatterData;
     source: SourceDocument | null;
     skip: ReadonlySet<LintRule>;
+    now: Date;
 }): Promise<void> {
     // The same two messages `validate` gives an export, which this path stops short of.
     if (!fs.existsSync(o.isMarkdownInput ? o.inputFile : o.htmlFile))
@@ -581,7 +583,7 @@ async function reportLint(o: {
     // stale when a heading was renamed is not a broken link in any output.
     const html = rebuildToc(injectTocWrapper(rendered), o.fm.tocDepth);
 
-    const findings = lintRenderedHtml(html, o.skip);
+    const findings = [...reviewLintFindings(o.fm.reviewDate, o.now, o.skip), ...lintRenderedHtml(html, o.skip)];
     for (const f of findings) log(`WARNING: lint(${f.rule}): ${f.message}`);
     logResult(findings.length
         ? `✖ Lint: ${findings.length} finding${findings.length === 1 ? '' : 's'} in ${path.basename(o.inputFile)}`
@@ -599,11 +601,14 @@ async function reportLint(o: {
  *                     by the watch loop (so a re-run keeps the flags it started
  *                     with) and by tests (so one export can be driven in-process
  *                     rather than only through a spawned CLI).
+ * @param opts.now     The clock for everything that depends on today's date.
+ *                     Defaults to the real one; a test passes its own.
  * @returns What the run wrote back to the source document (or null), and every
  *          file it read besides the document itself. `--watch` uses the first to
  *          recognise its own write and the second to know what to watch.
  */
-export async function main(opts: { inWatch?: boolean; argv?: string[] } = {}): Promise<ExportResult> {
+export async function main(opts: { inWatch?: boolean; argv?: string[]; now?: Date } = {}): Promise<ExportResult> {
+    const now = opts.now ?? new Date();
     const { inputFile, stylesheetPath: cliStylesheet, theme: cliTheme, mode: cliMode, output: cliOutput, dpi: cliDpi, pdfVariant: cliPdfVariant, infographicIcons: cliInfographicIcons, quiet, open, noBump, release, noRevisionBump, setup, checkSetup, json, watch, dryRun, clearCache: clearCacheFlag, strict, inspect, previewCover, remoteImages, releaseNote, themePaths, lint, lintSkip, diff } = parseArgs(opts.argv);
     setQuiet(quiet);
     // Per run, so a --watch loop judges each export on its own rather than
@@ -700,14 +705,14 @@ export async function main(opts: { inWatch?: boolean; argv?: string[] } = {}): P
     // wanted — a caller asking what a document says must not be able to change
     // it. The source handle is open but no output lands on this path, so it never writes.
     if (inspect) {
-        logResult(JSON.stringify(describeDocument(fm, markdownFile), null, 2));
+        logResult(JSON.stringify(describeDocument(fm, markdownFile, now), null, 2));
         return NOTHING_EXPORTED;
     }
 
     // `--lint` is the same kind of question and stops in the same place, for
     // the same reason: it needs the document's text and nothing a theme decides.
     if (lint) {
-        await reportLint({ isMarkdownInput, inputFile, htmlFile, fm, source, skip: new Set(lintSkip) });
+        await reportLint({ isMarkdownInput, inputFile, htmlFile, fm, source, skip: new Set(lintSkip), now });
         assertNoWarnings(strict, false);
         return NOTHING_EXPORTED;
     }
@@ -791,6 +796,11 @@ export async function main(opts: { inWatch?: boolean; argv?: string[] } = {}): P
             log(`Note: nothing differs from ${redline.comparedWith}; the redline shows no marks`);
     }
     const renderSource = redline?.source ?? source?.content;
+
+    // Only a run that renders the document, so a save of a file with no Mode
+    // stays quiet. `--lint` reports the same thing as a finding of its own.
+    if (dryRun || modes.length)
+        for (const warning of reviewDateWarnings(fm.reviewDate, now)) log(warning);
 
     // Everything above is validation: the theme loaded, the style and colour keys
     // parsed, the output paths resolved, the assets and WeasyPrint checked. A
@@ -1046,7 +1056,7 @@ function logDefaultsUsed(defaults: FrontmatterDefaults, markdownFile: string | n
     for (const [file, keys] of byFile) log(`Frontmatter defaults from ${file}: ${keys.join(', ')}`);
 }
 
-export function describeDocument(fm: FrontmatterData, file: string | null): Record<string, unknown> {
+export function describeDocument(fm: FrontmatterData, file: string | null, now: Date = new Date()): Record<string, unknown> {
     const last = fm.revisions.at(-1) ?? null;
     return {
         file,
@@ -1062,6 +1072,8 @@ export function describeDocument(fm: FrontmatterData, file: string | null): Reco
         revisionsVisible: fm.revisionsVisible,
         revisions: fm.revisions,
         approvals: fm.approvals,
+        reviewDate:    fm.reviewDate,
+        reviewOverdue: isReviewOverdue(fm.reviewDate, now),
         /** Sign-off rows still missing a name or a date. */
         approvalsOpen: fm.approvals.filter(a => !a.name.trim() || !a.date.trim()).length,
         // Hoisted out of `revisions` because it is the one a release acts on, and

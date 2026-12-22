@@ -325,6 +325,9 @@
         "Confidential"
       ]
     },
+    "Review Date": {
+      "description": "The day (YYYY-MM-DD) the document must be reviewed again. Once past, the export warns and --lint reports review-overdue."
+    },
     "TOC Depth": {
       "description": "Deepest heading level listed in the table of contents.",
       "type": "integer",

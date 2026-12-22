@@ -244,7 +244,9 @@ describe('skip and document order', () => {
         for (const rule of LINT_RULES) {
             const findings = await lint(DOC, new Set<LintRule>([rule]));
             assert.ok(!rulesOf(findings).includes(rule), `${rule} must be skipped`);
-            assert.equal(findings.length, 4, `skipping ${rule} must leave the other four`);
+            // review-overdue reads the frontmatter, so this HTML never raises it.
+            const left = rule === 'review-overdue' ? 5 : 4;
+            assert.equal(findings.length, left, `skipping ${rule} must leave the other rules' findings`);
         }
     });
 });

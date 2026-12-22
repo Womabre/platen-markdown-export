@@ -68,7 +68,8 @@ export interface SourceDocument {
 
 // ── Date stamp ────────────────────────────────────────────────────────────────
 
-function formatDate(d: Date): string {
+/** A day as YYYY-MM-DD by the local calendar, which is the one the author is in. */
+export function formatDate(d: Date): string {
     const y  = d.getFullYear();
     const m  = String(d.getMonth() + 1).padStart(2, '0');
     const dy = String(d.getDate()).padStart(2, '0');

@@ -314,6 +314,8 @@ export interface FrontmatterData {
      * name. Null leaves each theme's own cover typography untouched.
      */
     coverTitleColor: string | null;
+    /** `Review Date` as YYYY-MM-DD: the day the document has to be looked at again. */
+    reviewDate: string | null;
 }
 
 /**

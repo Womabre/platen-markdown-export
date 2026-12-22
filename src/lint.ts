@@ -10,12 +10,15 @@ import { ExitError } from './errors';
  * caption-table">` that follows its table. The HTML carries no line numbers,
  * which is why every message quotes the offending text instead.
  *
+ * `review-overdue` is the one rule about the frontmatter rather than the HTML:
+ * review-date.ts raises it and `reportLint` adds it to the findings.
+ *
  * Nothing here renders, fetches or writes. Code samples are masked before any
  * rule looks at the document, so an `<img src=x>` shown inside a fence is never
  * read as an image.
  */
 
-export const LINT_RULES = ['heading-skip', 'missing-alt', 'uncaptioned-table', 'broken-anchor', 'empty-link'] as const;
+export const LINT_RULES = ['heading-skip', 'missing-alt', 'uncaptioned-table', 'broken-anchor', 'empty-link', 'review-overdue'] as const;
 export type LintRule = typeof LINT_RULES[number];
 
 export interface LintFinding { rule: LintRule; message: string }

@@ -203,6 +203,28 @@ function parseApprovals(raw: unknown): ApprovalEntry[] {
 }
 
 /**
+ * `Review Date`: a real calendar day written YYYY-MM-DD, or null with a warning.
+ *
+ * `yaml` is the frontmatter as written. YAML turns an unquoted date into a
+ * timestamp and rolls an impossible day over (2027-02-30 becomes 2 March), so
+ * the day is read back from the text the author typed.
+ */
+function parseReviewDate(raw: unknown, yaml: string): string | null {
+    if (raw == null || raw === '') return null;
+    const written = raw instanceof Date
+        ? /^["']?review date["']?[ \t]*:[ \t]*(\d{4}-\d{1,2}-\d{1,2})/im.exec(yaml)?.[1] ?? scalarText(raw)
+        : String(raw).trim();
+    const parts = (raw instanceof Date ? /^(\d{4})-(\d{1,2})-(\d{1,2})$/ : /^(\d{4})-(\d{2})-(\d{2})$/).exec(written);
+    if (parts) {
+        const [year, month, day] = parts.slice(1).map(Number);
+        const date = new Date(Date.UTC(year, month - 1, day));
+        if (date.getUTCMonth() === month - 1 && date.getUTCDate() === day) return scalarText(date);
+    }
+    log(`WARNING: Review Date "${written.replace(/\s+/g, ' ')}" is not a date (YYYY-MM-DD); ignoring`);
+    return null;
+}
+
+/**
  * The `{{Name}}` values a `Variables File` holds, and the file they came from.
  *
  * The path is resolved against the document's own directory. A file that is
@@ -488,12 +510,13 @@ export function extractFrontmatter(
         orientation: 'portrait',
         coverPage: true, footerLogo: null, coverSlogan: null,
         coverAddress: null, coverFooterLogo: null, coverTitleColor: null,
+        reviewDate: null,
     };
 
     if (!markdownFile) return empty;
     if (source === undefined && !fs.existsSync(markdownFile)) return empty;
 
-    const { attributes: own } = frontMatter(source ?? fs.readFileSync(markdownFile, 'utf8'));
+    const { attributes: own, frontmatter: yaml = '' } = frontMatter(source ?? fs.readFileSync(markdownFile, 'utf8'));
     // A misspelled key is read by nobody, so it is reported here or nowhere.
     // Only the document's own keys: defaults were checked where they were read.
     for (const warning of unknownKeyWarnings(own)) log(warning);
@@ -628,6 +651,7 @@ export function extractFrontmatter(
             const str = raw == null ? '' : String(raw).trim();
             return str || null;
         })(),
+        reviewDate:       parseReviewDate(at('Review Date'), yaml),
     };
 }
 

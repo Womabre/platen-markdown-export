@@ -147,6 +147,8 @@ export const FRONTMATTER_KEYS: readonly FrontmatterKeySpec[] = [
       description: 'Diagonal stamp on every PDF page; true reuses Status. Never shown once Released.' },
     { key: 'Classification', schema: { enum: ['Public', 'Internal', 'Confidential'] },
       description: 'Sensitivity label in the top-right margin.' },
+    { key: 'Review Date', schema: {},
+      description: 'The day (YYYY-MM-DD) the document must be reviewed again. Once past, the export warns and --lint reports review-overdue.' },
     { key: 'TOC Depth', schema: { type: 'integer', minimum: 1, maximum: 6 },
       description: 'Deepest heading level listed in the table of contents.' },
     { key: 'Page Size', schema: str,
