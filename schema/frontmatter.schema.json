@@ -163,6 +163,10 @@
         "debug"
       ]
     },
+    "Attach Source": {
+      "description": "Embeds the Markdown source file in the PDF, under its own name. Not possible in PDF/A-1, PDF/A-2 and PDF/X.",
+      "type": "boolean"
+    },
     "Lang": {
       "description": "Document language (en, nl, de, fr, es); sets generated labels.",
       "type": "string"

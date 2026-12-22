@@ -116,6 +116,18 @@ function parseBool(raw: unknown): boolean {
     return /^(true|yes|on|1)$/i.test(String(raw).trim());
 }
 
+/**
+ * An on/off key for which any other value is a misunderstanding worth a
+ * warning: `Attach Source: notes.xlsx` reads as a request to attach that file,
+ * and quietly attaching nothing would hide that it was not understood.
+ */
+function parseSwitch(key: string, raw: unknown): boolean {
+    if (parseBool(raw)) return true;
+    if (raw != null && !/^(?:false|no|off|0|none|)$/i.test(String(raw).trim()))
+        log(`WARNING: ${key} takes true or false, not "${String(raw)}"; ignoring`);
+    return false;
+}
+
 const CLASSIFICATIONS: Classification[] = ['Public', 'Internal', 'Confidential'];
 
 /** Case-insensitively resolves a Classification, warning (and disabling) on an unknown value. */
@@ -552,7 +564,7 @@ export function extractFrontmatter(
         numberedHeadings: false, runningHeader: false,
         listOfTables: false, listOfFigures: false,
         watermark: null, codeLineNumbers: false, copyButtons: true, trademarkSymbols: false, classification: null,
-        variables: {}, variablesFile: null, approvals: [], documentRegister: false, tocDepth: null, pdfVariant: null, pageSize: null, margins: null,
+        variables: {}, variablesFile: null, approvals: [], documentRegister: false, attachSource: false, tocDepth: null, pdfVariant: null, pageSize: null, margins: null,
         orientation: 'portrait',
         coverPage: true, footerLogo: null, coverSlogan: null,
         coverAddress: null, coverFooterLogo: null, coverTitleColor: null,
@@ -680,6 +692,7 @@ export function extractFrontmatter(
         variablesFile:    fileVariables.file,
         approvals:        parseApprovals(at('Approvals')),
         documentRegister: parseBool(at('Document Register')),
+        attachSource:     parseSwitch('Attach Source', at('Attach Source')),
         tocDepth:         parseTocDepth(at('TOC Depth')),
         pdfVariant:       parsePdfVariant(at('PDF Variant')),
         pageSize:         parsePageSize(at('Page Size')),

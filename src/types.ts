@@ -289,6 +289,8 @@ export interface FrontmatterData {
     approvals: ApprovalEntry[];
     /** Emit a register of the whole-document includes after the TOC. */
     documentRegister: boolean;
+    /** Embed the Markdown source in the PDF — see pdf-attachments.ts. */
+    attachSource: boolean;
     /** Deepest heading level (1–6) listed in the TOC; null = every level. */
     tocDepth: number | null;
     /** `PDF Variant` — a conformance level, validated against WeasyPrint's own enum. */

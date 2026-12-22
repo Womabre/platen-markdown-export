@@ -42,6 +42,11 @@ export interface ServeOptions {
      * the crash leftover together.
      */
     files?: Record<string, string>;
+    /**
+     * Files embedded in the PDF, served from memory under the name a reader
+     * will show. Each shadows a file of that name in the document's directory.
+     */
+    attachments?: Record<string, Buffer>;
 }
 
 /**
@@ -85,6 +90,7 @@ export function startServer(htmlFile: string, options: ServeOptions = {}): Promi
     const token   = randomBytes(16).toString('hex');
     const prefix  = `/${token}/`;
     const virtual = new Map(Object.entries(options.files ?? {}));
+    const attached = new Map(Object.entries(options.attachments ?? {}));
 
     return new Promise((resolve, reject) => {
         /** Serves `/<token>/<path>` from memory or the document's directory. */
@@ -123,6 +129,13 @@ export function startServer(htmlFile: string, options: ServeOptions = {}): Promi
             if (inMemory !== undefined) {
                 res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
                 res.end(inMemory);
+                return;
+            }
+            const attachment = attached.get(decoded.replace(/^\/+/, ''));
+            if (attachment !== undefined) {
+                // No charset: the bytes are the author's file, whatever it is in.
+                res.writeHead(200, { 'Content-Type': 'text/markdown' });
+                res.end(attachment);
                 return;
             }
             fs.readFile(filePath, (err, content) => {
@@ -441,27 +454,34 @@ export async function probeColorEmojiRendering(weasyprintPath: string): Promise<
 export const WEASYPRINT_ALLOWED_PROTOCOLS = 'http,https,data';
 
 /**
- * Whether this WeasyPrint has `--allowed-protocols`.
+ * Whether this WeasyPrint has the option `flag`.
  *
  * Asked of the binary's own `--help` rather than inferred from a version
  * number: an unknown flag is a usage error, so passing it to a WeasyPrint that
- * lacks it would break every export on that machine. Cached per path for the
- * life of the process, like the colour-emoji probe. A binary that cannot even
- * print its help counts as "no"; the export itself will say why.
+ * lacks it would break every export on that machine. The help text is cached
+ * per path for the life of the process, like the colour-emoji probe. A binary
+ * that cannot even print its help counts as "no"; the export itself will say why.
+ *
+ * The flag is matched whole: `--attachment` is not `--attachment-relationship`.
  */
-const _allowedProtocolsSupport = new Map<string, Promise<boolean>>();
+const _weasyprintHelp = new Map<string, Promise<string>>();
 
-export function allowedProtocolsSupported(weasyprintPath: string): Promise<boolean> {
-    let cached = _allowedProtocolsSupport.get(weasyprintPath);
-    if (!cached) {
-        cached = new Promise<boolean>(resolve => {
+export async function weasyprintSupports(weasyprintPath: string, flag: string): Promise<boolean> {
+    let help = _weasyprintHelp.get(weasyprintPath);
+    if (!help) {
+        help = new Promise<string>(resolve => {
             execFile(weasyprintPath, ['--help'], { timeout: 15_000 }, (error, stdout) => {
-                resolve(!error && stdout.includes('--allowed-protocols'));
+                resolve(error ? '' : stdout);
             });
         });
-        _allowedProtocolsSupport.set(weasyprintPath, cached);
+        _weasyprintHelp.set(weasyprintPath, help);
     }
-    return cached;
+    return (await help).split(/[^\w-]+/).includes(flag);
+}
+
+/** Whether this WeasyPrint has `--allowed-protocols` — see {@link weasyprintSupports}. */
+export function allowedProtocolsSupported(weasyprintPath: string): Promise<boolean> {
+    return weasyprintSupports(weasyprintPath, '--allowed-protocols');
 }
 
 /**
@@ -478,6 +498,26 @@ export function disallowedProtocolUrls(stderr: string): string[] {
 }
 
 /**
+ * Why WeasyPrint could not load an attachment, from its stderr.
+ *
+ * It reports that as an ordinary `ERROR:` line and writes the PDF without the
+ * file, exit code 0. Exported for testing.
+ */
+export function failedAttachments(stderr: string): string[] {
+    return [...stderr.matchAll(/^ERROR: Failed to load attachment: (.+)$/gm)].map(m => m[1].trim());
+}
+
+/** What a PDF carries beyond its pages. Absent means the arguments are as they were without it. */
+export interface PdfFeatures {
+    /**
+     * A file to embed, as a URL of this run's {@link startServer}: a path
+     * argument would be read from disk past `--allowed-protocols`.
+     * `relationship` is whether the binary has `--attachment-relationship`.
+     */
+    attachment?: { url: string; relationship: boolean } | null;
+}
+
+/**
  * Builds the WeasyPrint argv, exported so the mapping from options to flags is
  * testable without a child process. `--pdf-variant` is omitted entirely when
  * null (an ordinary PDF) rather than passed as some "none" sentinel WeasyPrint
@@ -489,10 +529,16 @@ export function buildWeasyprintArgs(
     dpi: number,
     pdfVariant: string | null,
     restrictProtocols = false,
+    features: PdfFeatures = {},
 ): string[] {
     const args = ['--optimize-images', '--dpi', String(dpi)];
     if (restrictProtocols) args.push('--allowed-protocols', WEASYPRINT_ALLOWED_PROTOCOLS);
     if (pdfVariant) args.push('--pdf-variant', pdfVariant);
+    if (features.attachment) {
+        args.push('--attachment', features.attachment.url);
+        // `Source` is PDF's own word for "the file this document was made from".
+        if (features.attachment.relationship) args.push('--attachment-relationship', 'Source');
+    }
     args.push(url, tmpPdf);
     return args;
 }
@@ -529,6 +575,7 @@ export function exportPdf(
     pdfVariant: string | null = CONFIG.pdfVariant,
     proxyUrl: string | null = null,
     restrictProtocols = false,
+    features: PdfFeatures = {},
 ): Promise<void> {
     log('Launching WeasyPrint...');
 
@@ -570,7 +617,7 @@ export function exportPdf(
 
         const child = execFile(
             weasyprintPath,
-            buildWeasyprintArgs(url, tmpPdf, dpi, pdfVariant, restrictProtocols),
+            buildWeasyprintArgs(url, tmpPdf, dpi, pdfVariant, restrictProtocols, features),
             { maxBuffer: 50 * 1024 * 1024, env: buildWeasyprintEnv(process.env, proxyUrl) },
             (error, stdout, stderr) => {
                 release();
@@ -580,6 +627,10 @@ export function exportPdf(
                     const shown = blocked.length > 120 ? `${blocked.slice(0, 120)}…` : blocked;
                     log(`WARNING: Blocked a URL WeasyPrint was asked to read: ${shown} — ` +
                         `only ${WEASYPRINT_ALLOWED_PROTOCOLS} are fetched, never a file:// path`);
+                }
+                if (features.attachment) {
+                    for (const reason of failedAttachments(stderr))
+                        log(`WARNING: WeasyPrint left an attachment out of the PDF: ${reason}`);
                 }
 
                 if (stderr) {

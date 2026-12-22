@@ -38,7 +38,8 @@ import { lintRenderedHtml, type LintRule } from './lint';
 import { REDLINE_CSS } from './redline';
 import { buildRedline, hasRedline, redlineOutputPath, type Redline } from './redline-run';
 import { prepareReleaseTag, commitAndTag, type ReleaseTag } from './release-tag';
-import { startServer, exportPdf, colorEmojiRenderingSupported, allowedProtocolsSupported } from './weasyprint';
+import { startServer, exportPdf, colorEmojiRenderingSupported, allowedProtocolsSupported, weasyprintSupports } from './weasyprint';
+import { attachSourceProblem, sourceAttachment, type PdfAttachment } from './pdf-attachments';
 import { startWatch }             from './watch';
 import { spawn } from 'child_process';
 import { nonNodeChildEnv } from './childenv';
@@ -417,10 +418,12 @@ interface ExportOptions {
     mode: string;
     startMs: number;
     open: boolean;
+    /** The file to embed in the PDF, or null. */
+    attachment: PdfAttachment | null;
 }
 
 async function runExport(htmlContent: string, opts: ExportOptions): Promise<void> {
-    const { weasyprintPath, htmlFile, pdfFile, dpi, pdfVariant, mode, open } = opts;
+    const { weasyprintPath, htmlFile, pdfFile, dpi, pdfVariant, mode, open, attachment } = opts;
 
     // The processed document never needs to exist on disk: it is served from
     // memory, under the document's own directory so its relative asset
@@ -445,11 +448,18 @@ async function runExport(htmlContent: string, opts: ExportOptions): Promise<void
         log('WARNING: This WeasyPrint cannot restrict URL schemes (no --allowed-protocols), and the document ' +
             'mentions a file: URL — a file:// reference can embed a local file in the PDF. Update WeasyPrint.');
 
-    const { server, urlFor, proxyUrl } = await startServer(htmlFile, { files: { [servedName]: htmlContent } });
+    const relationship = attachment !== null && await weasyprintSupports(weasyprintPath, '--attachment-relationship');
+
+    const { server, urlFor, proxyUrl } = await startServer(htmlFile, {
+        files:       { [servedName]: htmlContent },
+        attachments: attachment ? { [attachment.name]: attachment.content } : {},
+    });
     try {
         // The server doubles as WeasyPrint's proxy, so anything the pipeline
         // left un-inlined is fetched under the same guard as everything else.
-        await exportPdf(weasyprintPath, urlFor(servedName), pdfFile, dpi, pdfVariant, proxyUrl, restrictProtocols);
+        await exportPdf(weasyprintPath, urlFor(servedName), pdfFile, dpi, pdfVariant, proxyUrl, restrictProtocols, {
+            attachment: attachment && { url: urlFor(attachment.name), relationship },
+        });
         const elapsedS = ((Date.now() - opts.startMs) / 1000).toFixed(1);
         logResult(`${summarizePdf(pdfFile)} in ${elapsedS} s`);
         if (open) openFile(pdfFile);
@@ -1033,8 +1043,21 @@ export async function executeExport(o: ExecuteOptions): Promise<ExportResult> {
             log(`Overwriting existing output: ${path.basename(outputFile)}`);
         log(`Output     : ${outputFile}`);
 
+        // What the document asks of the PDF and this WeasyPrint, or this PDF
+        // variant, cannot do is a warning and a PDF without it.
+        const supports = (flag: string): Promise<boolean> => weasyprintSupports(weasyprintPath!, flag);
+        let attachment: PdfAttachment | null = null;
+        if (fm.attachSource && source && o.markdownFile) {
+            const problem = await attachSourceProblem(pdfVariant, supports);
+            if (problem) log(problem);
+            else {
+                attachment = sourceAttachment(o.markdownFile, source.content);
+                log(`Attaching the source: ${attachment.name}`);
+            }
+        }
+
         const processed = await buildHtmlPipeline(htmlContent, htmlFile, stylesheetPath, fm, coverPromise, fallbackFontsPromise, dependencies, o.now);
-        await runExport(processed, { weasyprintPath: weasyprintPath!, htmlFile, pdfFile: outputFile, dpi, pdfVariant, mode: pdfMode, startMs, open });
+        await runExport(processed, { weasyprintPath: weasyprintPath!, htmlFile, pdfFile: outputFile, dpi, pdfVariant, mode: pdfMode, startMs, open, attachment });
     }
 
     // Between the date stamp and the release: this is the one moment the file on

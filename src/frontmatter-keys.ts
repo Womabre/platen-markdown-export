@@ -90,6 +90,8 @@ export const FRONTMATTER_KEYS: readonly FrontmatterKeySpec[] = [
       description: 'VS Code only: false keeps this document out of export-on-save.' },
     { key: 'PDF Variant', schema: { enum: [...PDF_VARIANTS] },
       description: 'Tags the PDF as a conformance level (PDF/A, PDF/UA, PDF/X), e.g. pdf/a-2b.' },
+    { key: 'Attach Source', schema: bool,
+      description: 'Embeds the Markdown source file in the PDF, under its own name. Not possible in PDF/A-1, PDF/A-2 and PDF/X.' },
     { key: 'Lang', schema: str,
       description: 'Document language (en, nl, de, fr, es); sets generated labels.' },
 

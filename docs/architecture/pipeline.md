@@ -87,6 +87,15 @@ The doing half. `main()` parses, resolves and validates, then hands a resolved `
 
 `index.ts` keeps only what cannot be tested: the real export, the signal handlers, and blocking the process.
 
+## Attached source (`pdf-attachments.ts`)
+
+`Attach Source: true` embeds the source document in the PDF.
+
+- **`sourceAttachment` is the one place that chooses the bytes.** Anything that must change what a reader gets (a filter on the source, say) goes there or in the text handed to it.
+- **WeasyPrint gets a URL, never a path.** `--attachment <path>` opens the file straight from the disk, past `--allowed-protocols`; `file://` is refused by it. The bytes are served from memory by the token-gated server (`ServeOptions.attachments`).
+- **WeasyPrint refuses no variant.** It drops the attachment for PDF/A-1, keeps an entry with no contents for PDF/A-2, and embeds it in a PDF that then breaks its own label for the rest. `attachmentRefusal` decides instead, from a list of what is allowed.
+- **A failed load is exit code 0.** `failedAttachments` turns WeasyPrint's `ERROR:` line into a WARNING.
+
 ## PDF summary (`pdfinfo.ts`)
 
 `countPdfPages` reads the page-tree root's `/Count`, falls back to counting `/Type /Page` dictionaries, and returns **null** when neither is found. `summarizePdf` then omits the page count; it never prints a guessed one.
