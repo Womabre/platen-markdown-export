@@ -9,7 +9,15 @@
  * heading would otherwise still be a heading (and reach the TOC and the
  * numbering), a deleted `[!include]` would still be expanded, a deleted
  * `Table:` line would still take a caption number. Deleted text is therefore
- * rewritten into something that only *shows* what was there.
+ * rewritten into something that only *shows* what was there: a deleted thing
+ * is always the TEXT of what it was. It never reads a file, fetches a URL,
+ * renders a diagram or formula, opens or closes an element, takes an id or a
+ * class, or creates a footnote. Deleted prose keeps its emphasis and code
+ * spans; every other inline construct is shown as its escaped Markdown
+ * (`neutralise`). A deleted fence, formula, code block or rule is a plain code
+ * block with no language; a deleted HTML block is its source in one; a deleted
+ * container, admonition or HTML wrapper shows its opening line as struck text
+ * and keeps none of it. Fidelity on the deleted side is the price of that.
  *
  * Shape of the work:
  *  1. Both bodies are parsed into a light block tree: leaves (paragraph,
@@ -104,7 +112,8 @@ const FOOTNOTE_RE     = /^ {0,3}\[\^[^\]\s]+\]:/;
 const ABBR_RE         = /^\*\[[^\]]+\]:/;
 const LINKREF_RE      = /^ {0,3}\[(?![\^!])[^\]]+\]:[ \t]*\S/;
 const DIRECTIVE_RE    = /^[ \t]*(?:\[!include\]\(.*\)|\[!approvals\])[ \t]*$/i;
-const TABLE_DELIM_RE  = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+/** A trimmed delimiter row's characters, as markdown-it's table rule allows them. */
+const TABLE_DELIM_RE  = /^[|:-][|:\-\s]*$/;
 const CAPTION_RE      = /^(?:Table|Figure):\s/;
 const TASK_RE         = /^\[[ xX]\][ \t]/;
 /** Where `applyCaptions` (markdown-extras.ts) looks for a caption: after these. */
@@ -158,8 +167,30 @@ function isFenceOpen(line: string): boolean {
     return !!m && !(m[1][0] === '`' && m[2].includes('`'));
 }
 
+/**
+ * Whether a pipe table starts at `lines[i]`, by markdown-it's own rule: a
+ * header with a `|`, then a delimiter row of `:?-+:?` cells, with as many
+ * cells as the header. `a | b` over a bare `---` is a setext heading.
+ */
 function isTableStart(lines: string[], i: number, to: number): boolean {
-    return i + 1 < to && lines[i].includes('|') && TABLE_DELIM_RE.test(lines[i + 1]) && lines[i + 1].includes('-');
+    if (i + 1 >= to) return false;
+    const header = lines[i];
+    const delim = lines[i + 1];
+    if (!header.includes('|') || indentOf(header) >= 4 || indentOf(delim) >= 4) return false;
+    const d = delim.trim();
+    if (d.length < 2 || !TABLE_DELIM_RE.test(d) || /^-\s/.test(d)) return false;
+    const cells = d.split('|');
+    let aligns = 0;
+    for (let k = 0; k < cells.length; k++) {
+        const cell = cells[k].trim();
+        if (!cell) {
+            if (k === 0 || k === cells.length - 1) continue;
+            return false;
+        }
+        if (!/^:?-+:?$/.test(cell)) return false;
+        aligns++;
+    }
+    return aligns > 0 && tableCells(header).length === aligns;
 }
 
 /** The list item start on `line`, or null. Thematic breaks (`- - -`) are not items. */
@@ -183,7 +214,56 @@ function interruptsParagraph(line: string): boolean {
 // ── Parser ────────────────────────────────────────────────────────────────────
 
 interface ParsedSeq { nodes: Node[]; end: number; trailingGap: number; stopped: boolean }
-type Stop = ((line: string) => boolean) | undefined;
+
+/**
+ * Lines that end the blocks being parsed. `block` ends them only where a new
+ * block could start (an HTML wrapper's closing tag). `raw` ends them anywhere,
+ * even inside a fence, a formula or a comment: markdown-it-container finds a
+ * container's closing marker by scanning raw lines, so that is where its
+ * content ends, whatever is open inside it.
+ */
+interface Stops { block?: (line: string) => boolean; raw?: (line: string) => boolean }
+type Stop = Stops | undefined;
+
+const stopsAt = (stop: Stop, line: string): boolean => !!(stop?.raw?.(line) || stop?.block?.(line));
+const rawStopsAt = (stop: Stop, line: string): boolean => !!stop?.raw?.(line);
+
+/**
+ * How deep frames may nest before the comparison gives up on structure. The
+ * renderer (markdown-it's `maxNesting`) stops nesting at 100 too, and every
+ * level copies the lines below it, so deeper input only costs time.
+ */
+const MAX_PARSE_DEPTH = 100;
+
+/** Thrown when a body nests deeper than `MAX_PARSE_DEPTH`; `redlineBody` falls back to removed + added. */
+class TooDeep extends Error {}
+
+let parseDepth = 0;
+
+/**
+ * A run of `>` and indentation this long at the start of a line, outside a
+ * fence, can only be nesting past `MAX_PARSE_DEPTH` (or code indented further
+ * than any page is wide). Each level of the parse re-reads such a prefix, so
+ * it is refused up front, in linear time, instead of at depth 100.
+ */
+const DEEP_PREFIX_RE = new RegExp(`^[ \\t>]{${4 * MAX_PARSE_DEPTH},}`);
+
+function assertShallow(lines: readonly string[]): void {
+    let fence: { char: string; len: number } | null = null;
+    for (const line of lines) {
+        if (fence) {
+            const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
+            if (close && close[1][0] === fence.char && close[1].length >= fence.len) fence = null;
+            continue;
+        }
+        if (isFenceOpen(line)) {
+            const open = FENCE_RE.exec(line)!;
+            fence = { char: open[1][0], len: open[1].length };
+            continue;
+        }
+        if (DEEP_PREFIX_RE.test(line)) throw new TooDeep();
+    }
+}
 
 function leaf(type: LeafType, body: string[]): Leaf {
     return { kind: 'leaf', type, body, gap: 0, src: body };
@@ -201,13 +281,23 @@ function frame(type: FrameType, src: string[], fields: Partial<Frame>): Frame {
  * accepts (a frame's closing line). Blank lines become the next block's `gap`.
  */
 function parseBlocks(lines: string[], from: number, to: number, stop?: Stop): ParsedSeq {
+    if (parseDepth >= MAX_PARSE_DEPTH) throw new TooDeep();
+    parseDepth++;
+    try {
+        return parseSiblings(lines, from, to, stop);
+    } finally {
+        parseDepth--;
+    }
+}
+
+function parseSiblings(lines: string[], from: number, to: number, stop: Stop): ParsedSeq {
     const nodes: Node[] = [];
     let gap = 0;
     let i = from;
     while (i < to) {
         const line = lines[i];
         if (isBlank(line)) { gap++; i++; continue; }
-        if (stop?.(line)) return { nodes, end: i, trailingGap: gap, stopped: true };
+        if (stopsAt(stop, line)) return { nodes, end: i, trailingGap: gap, stopped: true };
 
         const { node, next } = parseOne(lines, i, to, stop);
         node.gap = gap;
@@ -238,7 +328,7 @@ function parseOne(lines: string[], i: number, to: number, stop: Stop): { node: N
     if (isFenceOpen(line)) {
         const open = FENCE_RE.exec(line)!;
         let j = i + 1;
-        while (j < to) {
+        while (j < to && !rawStopsAt(stop, lines[j])) {
             const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(lines[j++]);
             if (close && close[1][0] === open[1][0] && close[1].length >= open[1].length) break;
         }
@@ -248,7 +338,9 @@ function parseOne(lines: string[], i: number, to: number, stop: Stop): { node: N
     if (MATH_FENCE_RE.test(line)) {
         if (line.trim().length > 2 && line.trim().slice(2).includes('$$')) return take('math', i + 1);
         let j = i + 1;
-        while (j < to && !lines[j++].includes('$$')) { /* scan to the closing $$ */ }
+        while (j < to && !rawStopsAt(stop, lines[j])) {
+            if (lines[j++].includes('$$')) break;
+        }
         return take('math', j);
     }
 
@@ -266,11 +358,15 @@ function parseOne(lines: string[], i: number, to: number, stop: Stop): { node: N
     if (container) {
         if (!container[2]) return take('paragraph', i + 1);         // a stray closing fence
         const closeRe = new RegExp(`^ {0,3}:{${container[1].length},}[ \\t]*$`);
-        const inner = parseBlocks(lines, i + 1, to, closeRe.test.bind(closeRe));
-        const next  = inner.stopped ? inner.end + 1 : inner.end;
+        // An enclosing container's marker ends this one too, unclosed: markdown-it
+        // found the outer closer first and cut this container's content there.
+        const outer = stop?.raw;
+        const inner = parseBlocks(lines, i + 1, to, { raw: l => !!outer?.(l) || closeRe.test(l) });
+        const closed = inner.stopped && !outer?.(lines[inner.end]) && closeRe.test(lines[inner.end]);
+        const next  = closed ? inner.end + 1 : inner.end;
         return {
             node: frame('container', lines.slice(i, next), {
-                head: [line], tail: inner.stopped ? [lines[inner.end]] : [],
+                head: [line], tail: closed ? [lines[inner.end]] : [],
                 children: inner.nodes, tailGap: inner.trailingGap, name: container[2].trim().split(/\s+/)[0],
             }),
             next,
@@ -296,11 +392,11 @@ function parseOne(lines: string[], i: number, to: number, stop: Stop): { node: N
     if (htmlFrame) {
         const tag = htmlFrame[1].toLowerCase();
         let headEnd = i + 1;
-        while (headEnd < to && !isBlank(lines[headEnd])) headEnd++;
+        while (headEnd < to && !isBlank(lines[headEnd]) && !rawStopsAt(stop, lines[headEnd])) headEnd++;
         const headText = lines.slice(i, headEnd).join('\n');
         if (!new RegExp(`</${tag}\\s*>`, 'i').test(headText)) {
             const closeRe = new RegExp(`^ {0,3}</${tag}\\s*>[ \\t]*$`, 'i');
-            const inner = parseBlocks(lines, headEnd, to, l => closeRe.test(l) || !!stop?.(l));
+            const inner = parseBlocks(lines, headEnd, to, { block: l => closeRe.test(l) || !!stop?.block?.(l), raw: stop?.raw });
             if (inner.stopped && closeRe.test(lines[inner.end])) {
                 return {
                     node: frame('htmlblock', lines.slice(i, inner.end + 1), {
@@ -320,18 +416,18 @@ function parseOne(lines: string[], i: number, to: number, stop: Stop): { node: N
         if (/^ {0,3}<!--/.test(line)) {
             // The comment ends at the first `-->` after its own `<!--`.
             const after = line.indexOf('<!--') + 4;
-            j = i;
-            while (j < to && !lines[j].includes('-->', j === i ? after : 0)) j++;
-            j = Math.min(j + 1, to);
+            j = scanTo(lines, i, to, stop, (l, k) => l.includes('-->', k === i ? after : 0));
         } else if (rawEnd) {
-            j = i;
-            while (j < to && !new RegExp(`</${rawEnd[1]}>`, 'i').test(lines[j])) j++;
-            j = Math.min(j + 1, to);
+            const endRe = new RegExp(`</${rawEnd[1]}>`, 'i');
+            j = scanTo(lines, i, to, stop, l => endRe.test(l));
         } else {
-            while (j < to && !isBlank(lines[j])) j++;
+            while (j < to && !isBlank(lines[j]) && !rawStopsAt(stop, lines[j])) j++;
         }
         const body = lines.slice(i, j);
-        return { node: leaf(/^\s*<!--[\s\S]*-->\s*$/.test(body.join('\n')) ? 'comment' : 'html', body), next: j };
+        // A comment only when the block is one comment and nothing else:
+        // `<!-- a --> text <!-- b -->` shows its text.
+        const onlyComment = /^\s*<!--(?:(?!-->)[\s\S])*-->\s*$/.test(body.join('\n'));
+        return { node: leaf(onlyComment ? 'comment' : 'html', body), next: j };
     }
 
     const atx = ATX_RE.exec(line);
@@ -341,7 +437,7 @@ function parseOne(lines: string[], i: number, to: number, stop: Stop): { node: N
 
     if (QUOTE_RE.test(line)) {
         let j = i + 1;
-        while (j < to && !isBlank(lines[j]) && !stop?.(lines[j])
+        while (j < to && !isBlank(lines[j]) && !stopsAt(stop, lines[j])
             && (QUOTE_RE.test(lines[j]) || !interruptsParagraph(lines[j]))) j++;
         const body  = lines.slice(i, j).map(l => QUOTE_RE.test(l) ? l.replace(/^ {0,3}> ?/, '') : l.trimStart());
         const inner = parseBlocks(body, 0, body.length);
@@ -372,7 +468,7 @@ function parseOne(lines: string[], i: number, to: number, stop: Stop): { node: N
 
     if (isTableStart(lines, i, to)) {
         let j = i + 2;
-        while (j < to && !isBlank(lines[j]) && !stop?.(lines[j]) && !interruptsParagraph(lines[j])) j++;
+        while (j < to && !isBlank(lines[j]) && !stopsAt(stop, lines[j]) && !interruptsParagraph(lines[j])) j++;
         return take('table', j);
     }
 
@@ -380,7 +476,7 @@ function parseOne(lines: string[], i: number, to: number, stop: Stop): { node: N
     let j = i + 1;
     while (j < to) {
         const l = lines[j];
-        if (isBlank(l) || stop?.(l)) break;
+        if (isBlank(l) || stopsAt(stop, l)) break;
         if (SETEXT_RE.test(l)) return take('heading', j + 1);
         if (interruptsParagraph(l) || isTableStart(lines, j, to)) break;
         j++;
@@ -388,6 +484,18 @@ function parseOne(lines: string[], i: number, to: number, stop: Stop): { node: N
     const para = leaf('paragraph', lines.slice(i, j));
     if (isFigure(para.body.join('\n'))) para.type = 'figure';
     return { node: para, next: j };
+}
+
+/**
+ * The end (exclusive) of a raw block that starts at `lines[i]` and ends on the
+ * line `ends` accepts, or where a raw stop cuts it, or at `to`.
+ */
+function scanTo(lines: string[], i: number, to: number, stop: Stop, ends: (line: string, k: number) => boolean): number {
+    for (let k = i; k < to; k++) {
+        if (k > i && rawStopsAt(stop, lines[k])) return k;
+        if (ends(lines[k], k)) return k + 1;
+    }
+    return to;
 }
 
 /** A paragraph that is one image (or one linked image) and nothing else: what `applyCaptions` calls a figure. */
@@ -423,7 +531,7 @@ function parseList(lines: string[], start: number, to: number, stop: Stop): { no
         while (j < to) {
             const l = lines[j];
             if (isBlank(l)) { pending++; j++; continue; }
-            if (stop?.(l)) break;
+            if (stopsAt(stop, l)) break;
             if (indentOf(l) >= width) {
                 rel.push(...blanks(pending), deindent(l, width));
             } else if (pending === 0 && !isBlank(rel[rel.length - 1]) && !interruptsParagraph(l) && !listItemStart(l)) {
@@ -447,7 +555,7 @@ function parseList(lines: string[], start: number, to: number, stop: Stop): { no
 
         let k = end;
         while (k < to && isBlank(lines[k])) k++;
-        if (k >= to || stop?.(lines[k])) break;
+        if (k >= to || stopsAt(stop, lines[k])) break;
         gap = k - end;
         i = k;
     }
@@ -468,7 +576,6 @@ const ATOM_START = new Set(['`', '$', '<', '[', '!', '{', '*', '_', '~', '=', '+
 
 const STICKY_ATOMS: RegExp[] = [
     /\$\$[\s\S]+?\$\$/y,                                                           // display math
-    /\$(?:[^\s$\\]|\\.)(?:(?:\\.|[^$\\\n])*?(?:[^\s$\\]|\\.))?\$(?!\d)/y,          // inline math
     /<!--[\s\S]*?-->/y,                                                            // comment
     /<[A-Za-z][A-Za-z0-9.+-]{1,31}:[^\s<>]*>/y,                                    // autolink
     /<\/?[A-Za-z][\w-]*(?:\s+[^\s"'=<>`/]+(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?>/y, // HTML tag
@@ -514,6 +621,7 @@ function matchAtom(text: string, pos: number): string | null {
         }
         return text.slice(pos, end);
     }
+    if (ch === '$' && text[pos + 1] !== '$') return inlineMath(text, pos);
     if (ch === '_') {
         // Intraword underscores (snake_case) are not emphasis.
         if (pos > 0 && /[A-Za-z0-9]/.test(text[pos - 1])) return null;
@@ -527,6 +635,28 @@ function matchAtom(text: string, pos: number): string | null {
         if (m) return m[0];
     }
     return null;
+}
+
+/**
+ * Inline math at `pos`, by @traptitech/markdown-it-katex's own rule: the
+ * opening `$` is not followed by a space or tab; the formula ends at the next
+ * unescaped `$`, which is not preceded by a space or tab nor followed by a
+ * digit. A line break inside is fine, so a formula can cross a soft break.
+ */
+function inlineMath(text: string, pos: number): string | null {
+    const next = text[pos + 1];
+    if (next === undefined || next === ' ' || next === '\t') return null;
+    let close = pos + 1;
+    while ((close = text.indexOf('$', close)) !== -1) {
+        let p = close - 1;
+        while (text[p] === '\\') p--;
+        if ((close - p) % 2 === 1) break;
+        close++;
+    }
+    if (close === -1 || close === pos + 1) return null;
+    const before = text[close - 1];
+    if (before === ' ' || before === '\t' || /[0-9]/.test(text[close + 1] ?? '')) return null;
+    return text.slice(pos, close + 1);
 }
 
 /** Splits inline Markdown into atoms that a word diff may move but never cut. */
@@ -556,43 +686,139 @@ function tokenize(text: string): { lead: string; toks: Tok[] } {
 
 // ── Diff ──────────────────────────────────────────────────────────────────────
 
-/** Beyond this many DP cells the middle of a comparison is reported as replaced rather than aligned. */
+/** A stretch at most this many DP cells is aligned exactly; a larger one is first split at anchors. */
 const MAX_LCS_CELLS = 4_000_000;
+/** How many times a too-large stretch is split at unique anchors before the greedy fallback takes it. */
+const MAX_ANCHOR_DEPTH = 8;
 
-/** Index pairs of a longest common subsequence of `a` and `b` under `eq`. */
-function lcs<T>(a: readonly T[], b: readonly T[], eq: (x: T, y: T) => boolean): Array<[number, number]> {
-    let start = 0;
-    while (start < a.length && start < b.length && eq(a[start], b[start])) start++;
-    let endA = a.length;
-    let endB = b.length;
-    while (endA > start && endB > start && eq(a[endA - 1], b[endB - 1])) { endA--; endB--; }
+type Pairs = Array<[number, number]>;
 
-    const pairs: Array<[number, number]> = [];
-    for (let k = 0; k < start; k++) pairs.push([k, k]);
+/**
+ * Index pairs of a common subsequence of `a` and `b` (equal strings), in
+ * order. Exact (longest) whenever the part left after trimming the common
+ * prefix and suffix fits in `MAX_LCS_CELLS`. A larger part is first split at
+ * the elements that occur exactly once on each side (patience diff), and a
+ * part that still has no such anchor is matched greedily. So an element that
+ * is equal on both sides is aligned at any size, never reported as replaced.
+ */
+function lcs(a: readonly string[], b: readonly string[]): Pairs {
+    const ids = new Map<string, number>();
+    const id = (s: string): number => {
+        let v = ids.get(s);
+        if (v === undefined) { v = ids.size; ids.set(s, v); }
+        return v;
+    };
+    const x = Int32Array.from(a, id);
+    const y = Int32Array.from(b, id);
+    const pairs: Pairs = [];
+    align(x, y, 0, x.length, 0, y.length, pairs, 0);
+    return pairs;
+}
 
-    const n = endA - start;
-    const m = endB - start;
-    if (n > 0 && m > 0 && n * m <= MAX_LCS_CELLS) {
-        const w = m + 1;
-        const dp = new Int32Array((n + 1) * w);
-        for (let i = n - 1; i >= 0; i--) {
-            for (let j = m - 1; j >= 0; j--) {
-                dp[i * w + j] = eq(a[start + i], b[start + j])
-                    ? dp[(i + 1) * w + j + 1] + 1
-                    : Math.max(dp[(i + 1) * w + j], dp[i * w + j + 1]);
+function align(x: Int32Array, y: Int32Array, a0: number, a1: number, b0: number, b1: number, out: Pairs, depth: number): void {
+    while (a0 < a1 && b0 < b1 && x[a0] === y[b0]) out.push([a0++, b0++]);
+    let tail = 0;
+    while (a1 - tail > a0 && b1 - tail > b0 && x[a1 - 1 - tail] === y[b1 - 1 - tail]) tail++;
+    const aEnd = a1 - tail;
+    const bEnd = b1 - tail;
+    const n = aEnd - a0;
+    const m = bEnd - b0;
+
+    if (n > 0 && m > 0) {
+        if (n * m <= MAX_LCS_CELLS) {
+            exactAlign(x, y, a0, aEnd, b0, bEnd, out);
+        } else {
+            const anchors = depth < MAX_ANCHOR_DEPTH ? uniqueAnchors(x, y, a0, aEnd, b0, bEnd) : [];
+            if (anchors.length) {
+                let pa = a0;
+                let pb = b0;
+                for (const [ai, bi] of anchors) {
+                    align(x, y, pa, ai, pb, bi, out, depth + 1);
+                    out.push([ai, bi]);
+                    pa = ai + 1;
+                    pb = bi + 1;
+                }
+                align(x, y, pa, aEnd, pb, bEnd, out, depth + 1);
+            } else {
+                greedyAlign(x, y, a0, aEnd, b0, bEnd, out);
             }
         }
-        let i = 0;
-        let j = 0;
-        while (i < n && j < m) {
-            if (eq(a[start + i], b[start + j])) { pairs.push([start + i, start + j]); i++; j++; }
-            else if (dp[(i + 1) * w + j] >= dp[i * w + j + 1]) i++;
-            else j++;
+    }
+    for (let k = 0; k < tail; k++) out.push([aEnd + k, bEnd + k]);
+}
+
+/** The longest common subsequence of `x[a0,a1)` and `y[b0,b1)`, by dynamic programming. */
+function exactAlign(x: Int32Array, y: Int32Array, a0: number, a1: number, b0: number, b1: number, out: Pairs): void {
+    const n = a1 - a0;
+    const m = b1 - b0;
+    const w = m + 1;
+    const dp = new Int32Array((n + 1) * w);
+    for (let i = n - 1; i >= 0; i--) {
+        for (let j = m - 1; j >= 0; j--) {
+            dp[i * w + j] = x[a0 + i] === y[b0 + j]
+                ? dp[(i + 1) * w + j + 1] + 1
+                : Math.max(dp[(i + 1) * w + j], dp[i * w + j + 1]);
         }
     }
+    let i = 0;
+    let j = 0;
+    while (i < n && j < m) {
+        if (x[a0 + i] === y[b0 + j]) { out.push([a0 + i, b0 + j]); i++; j++; }
+        else if (dp[(i + 1) * w + j] >= dp[i * w + j + 1]) i++;
+        else j++;
+    }
+}
 
-    for (let k = 0; endA + k < a.length; k++) pairs.push([endA + k, endB + k]);
-    return pairs;
+/** The elements occurring exactly once on each side, kept in an order both sides agree on (longest increasing run). */
+function uniqueAnchors(x: Int32Array, y: Int32Array, a0: number, a1: number, b0: number, b1: number): Pairs {
+    const seen = new Map<number, { a: number; b: number; inA: number; inB: number }>();
+    for (let i = a0; i < a1; i++) {
+        const s = seen.get(x[i]);
+        if (s) s.inA++; else seen.set(x[i], { a: i, b: -1, inA: 1, inB: 0 });
+    }
+    for (let j = b0; j < b1; j++) {
+        const s = seen.get(y[j]);
+        if (s) { s.inB++; s.b = j; }
+    }
+    const candidates = [...seen.values()].filter(s => s.inA === 1 && s.inB === 1).sort((p, q) => p.a - q.a);
+
+    // Longest increasing subsequence on the b positions (patience sorting).
+    const tops: number[] = [];
+    const back = new Int32Array(candidates.length).fill(-1);
+    candidates.forEach((c, k) => {
+        let lo = 0;
+        let hi = tops.length;
+        while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            if (candidates[tops[mid]].b < c.b) lo = mid + 1; else hi = mid;
+        }
+        if (lo > 0) back[k] = tops[lo - 1];
+        tops[lo] = k;
+    });
+    const anchors: Pairs = [];
+    for (let k = tops.length ? tops[tops.length - 1] : -1; k >= 0; k = back[k]) anchors.push([candidates[k].a, candidates[k].b]);
+    return anchors.reverse();
+}
+
+/** In order, each element of `y` matched to the first later equal element of `x`: a common subsequence, not always the longest. */
+function greedyAlign(x: Int32Array, y: Int32Array, a0: number, a1: number, b0: number, b1: number, out: Pairs): void {
+    const positions = new Map<number, number[]>();
+    for (let i = a0; i < a1; i++) {
+        const list = positions.get(x[i]);
+        if (list) list.push(i); else positions.set(x[i], [i]);
+    }
+    let last = a0 - 1;
+    for (let j = b0; j < b1; j++) {
+        const list = positions.get(y[j]);
+        if (!list) continue;
+        let lo = 0;
+        let hi = list.length;
+        while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            if (list[mid] <= last) lo = mid + 1; else hi = mid;
+        }
+        if (lo < list.length) { last = list[lo]; out.push([last, j]); }
+    }
 }
 
 type Op<T> =
@@ -601,28 +827,38 @@ type Op<T> =
     | { op: 'removed'; a: T }
     | { op: 'added'; b: T };
 
+/** How many added blocks past the last pairing a removed block is compared with. */
+const PAIR_WINDOW = 50;
+/** `pairable` calls one `diffSeq` may make; past it, what is left is removed + added. */
+const PAIR_BUDGET = 250_000;
+
 /**
- * Aligns two sequences: equal keys first (LCS), then, between two equal
+ * Aligns two sequences: equal keys first (`lcs`), then, between two equal
  * anchors, each removed element is paired with the first later added element
- * it is `pairable` with, so a revised block reads as one change and not as a
- * deletion plus an insertion.
+ * (within `PAIR_WINDOW`) it is `pairable` with, so a revised block reads as one
+ * change and not as a deletion plus an insertion. The scan is bounded, so a
+ * wholly rewritten document costs linear time; past the bound a revised block
+ * reads as removed + added, which is still correct, only coarser.
  */
 function diffSeq<T>(a: readonly T[], b: readonly T[], key: (x: T) => string, pairable: (x: T, y: T) => boolean): Array<Op<T>> {
-    const ka = a.map(key);
-    const kb = b.map(key);
-    const anchors = lcs(ka, kb, (x, y) => x === y);
+    const anchors = lcs(a.map(key), b.map(key));
     const ops: Array<Op<T>> = [];
+    let budget = PAIR_BUDGET;
     let i = 0;
     let j = 0;
     const gap = (toA: number, toB: number): void => {
         let next = j;
         for (; i < toA; i++) {
-            let k = next;
-            while (k < toB && !pairable(a[i], b[k])) k++;
-            if (k < toB) {
-                for (; next < k; next++) ops.push({ op: 'added', b: b[next] });
-                ops.push({ op: 'changed', a: a[i], b: b[k] });
-                next = k + 1;
+            let found = -1;
+            const limit = Math.min(toB, next + PAIR_WINDOW);
+            for (let k = next; k < limit && budget > 0; k++) {
+                budget--;
+                if (pairable(a[i], b[k])) { found = k; break; }
+            }
+            if (found >= 0) {
+                for (; next < found; next++) ops.push({ op: 'added', b: b[next] });
+                ops.push({ op: 'changed', a: a[i], b: b[found] });
+                next = found + 1;
             } else {
                 ops.push({ op: 'removed', a: a[i] });
             }
@@ -640,12 +876,33 @@ function diffSeq<T>(a: readonly T[], b: readonly T[], key: (x: T) => string, pai
     return ops;
 }
 
-/** Dice coefficient over inline atoms: 1 for the same words, 0 for none in common. */
+/** The inline atoms of a text, counted. */
+interface Bag { counts: Map<string, number>; size: number }
+
+/** Bags by text, for one `redlineBody` call: pairing compares the same block with many others. */
+const bagCache = new Map<string, Bag>();
+
+function bagOf(text: string): Bag {
+    let bag = bagCache.get(text);
+    if (!bag) {
+        const counts = new Map<string, number>();
+        const { toks } = tokenize(text);
+        for (const t of toks) counts.set(t.atom, (counts.get(t.atom) ?? 0) + 1);
+        bag = { counts, size: toks.length };
+        bagCache.set(text, bag);
+    }
+    return bag;
+}
+
+/** Dice coefficient over the inline atoms (a multiset): 1 for the same words, 0 for none in common. */
 function similarity(x: string, y: string): number {
-    const ax = tokenize(x).toks.map(t => t.atom);
-    const ay = tokenize(y).toks.map(t => t.atom);
-    if (ax.length + ay.length === 0) return 1;
-    return (2 * lcs(ax, ay, (p, q) => p === q).length) / (ax.length + ay.length);
+    const bx = bagOf(x);
+    const by = bagOf(y);
+    if (bx.size + by.size === 0) return 1;
+    const [small, large] = bx.counts.size <= by.counts.size ? [bx, by] : [by, bx];
+    let common = 0;
+    for (const [atom, n] of small.counts) common += Math.min(n, large.counts.get(atom) ?? 0);
+    return (2 * common) / (bx.size + by.size);
 }
 
 const textOf = (lines: readonly string[]): string => lines.map(l => l.trimEnd()).join('\n');
@@ -693,42 +950,107 @@ function pairable(x: Node, y: Node): boolean {
 
 type Mark = 'ins' | 'del';
 
+/** ASCII punctuation, every character of which CommonMark lets a backslash escape. */
+const PUNCT_RE = /[!-/:-@[-`{-~]/;
+/** Emphasis-like atoms whose delimiters are harmless and whose content is neutralised in turn. */
+const EMPHASIS_RE = /^(\*\*|__|~~|==|\+\+|\*|_|\^|~)([\s\S]+)\1$/;
+const ATTR_BLOCK_RE = /^\{[^{}\n]*\}$/;
+/** A GitHub alert's type marker, which must open its blockquote's first line as written. */
+const ALERT_MARKER_RE = /^\[![A-Za-z]+\]$/;
+
 /**
- * Makes deleted text unable to define or reference anything: a footnote
- * reference (which would renumber the footnotes), a `[!directive]`, an
- * abbreviation definition. Code spans, math and HTML tags are shown as written.
+ * `text` as literal text: every ASCII punctuation character backslash-escaped
+ * (an escape already there is kept), line breaks as spaces. Nothing in the
+ * result can be a tag, a link, an image, a formula, an attribute block, a
+ * footnote or a directive, and no raw-Markdown pass downstream can match it.
+ * `&` is left alone: an entity only ever renders as a character.
  */
-function neutralise(atom: string): string {
-    if (/^[`$<]/.test(atom)) return atom;
-    return atom
-        .replace(/\[([!^][^\]\n]*)\]/g, (_m, inner: string) => `\\[${inner}\\]`)
-        .replace(/\*\[/g, '\\*\\[');
+function literalText(text: string): string {
+    let out = '';
+    for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        if (ch === '\\' && i + 1 < text.length && PUNCT_RE.test(text[i + 1])) { out += ch + text[i + 1]; i++; continue; }
+        if (ch === '\n' || ch === '\r') { out += ' '; continue; }
+        out += ch !== '&' && PUNCT_RE.test(ch) ? `\\${ch}` : ch;
+    }
+    return out;
 }
 
 /**
- * Wraps text in `<tag>`, one wrapper per line, so a mark never spans a line
- * break (a line that starts with the mark tag can never start a block).
- * Trailing spaces before a break are dropped: in deleted text they would be a
- * hard break of their own.
+ * A deleted atom, made unable to do anything but show what it was. A whole code
+ * span stays a code span (its content is literal already); emphasis keeps its
+ * delimiters around neutralised content; everything else (links, images,
+ * formulas, HTML tags and comments, autolinks, `{attributes}`, `^[notes]`,
+ * words) becomes `literalText`. Line breaks inside an atom become spaces, so a
+ * deleted atom is always on one line.
  */
-function markRun(tag: Mark, text: string): string {
-    return text.split(/[ \t]*\n[ \t]*/).map(piece => {
-        if (piece === '') return '';
+function neutralise(atom: string): string {
+    const whole = matchAtom(atom, 0) === atom;
+    if (whole && atom.startsWith('`')) return atom.replace(/\r?\n/g, ' ');
+    const em = whole ? EMPHASIS_RE.exec(atom) : null;
+    if (em) return em[1] + neutraliseText(em[2]) + em[1];
+    return literalText(atom);
+}
+
+function neutraliseText(text: string): string {
+    const { lead, toks } = tokenize(text);
+    return lead.replace(/\s+/g, ' ') + toks.map(t => neutralise(t.atom) + t.ws.replace(/\s+/g, ' ')).join('');
+}
+
+/**
+ * Wraps atoms in `<tag>`, one wrapper per line, so a mark never spans a line
+ * break (a line that starts with the mark tag can never start a block). A
+ * line breaks only in the whitespace between two atoms, never inside one: an
+ * inserted atom keeps its own line breaks inside its wrapper, a deleted one has
+ * none left (`neutralise`). Spaces before a break are dropped (in deleted
+ * text they would be a hard break of their own). Inserted text keeps blank
+ * lines and the indentation after a break (a footnote's continuation);
+ * deleted text, which is no longer what it was, keeps neither.
+ */
+function markToks(tag: Mark, toks: readonly Tok[]): string {
+    const lines: Array<{ indent: string; text: string }> = [];
+    let line = { indent: '', text: '' };
+    toks.forEach((t, k) => {
+        line.text += tag === 'del' ? neutralise(t.atom) : t.atom;
+        if (k === toks.length - 1) return;
+        if (!t.ws.includes('\n')) { line.text += t.ws; return; }
+        lines.push(line);
+        const breaks = t.ws.split('\n');
+        if (tag === 'ins') for (let n = 2; n < breaks.length; n++) lines.push({ indent: '', text: '' });
+        line = { indent: tag === 'ins' ? breaks[breaks.length - 1] : '', text: '' };
+    });
+    lines.push(line);
+    return lines.map(({ indent, text }) => {
+        if (text === '') return '';
         // An odd run of trailing backslashes would escape the `<` of the closing tag.
-        const safe = /(?:^|[^\\])(?:\\\\)*\\$/.test(piece) ? `${piece}\\` : piece;
-        return `<${tag}>${safe}</${tag}>`;
+        const safe = /(?:^|[^\\])(?:\\\\)*\\$/.test(text) ? `${text}\\` : text;
+        return `${indent}<${tag}>${safe}</${tag}>`;
     }).join('\n');
 }
 
-function joinToks(toks: readonly Tok[], mark: Mark): string {
-    return toks.map((t, k) => (mark === 'del' ? neutralise(t.atom) : t.atom) + (k < toks.length - 1 ? t.ws : '')).join('');
-}
-
-/** Marks every atom of `lines` as inserted or deleted, keeping the line structure. */
+/**
+ * Marks every atom of `lines` as inserted or deleted, keeping the line
+ * structure. An inserted block's closing `{attributes}` stays outside the mark,
+ * where markdown-it-attrs still finds it.
+ */
 function markLines(lines: readonly string[], mark: Mark): string[] {
     const { lead, toks } = tokenize(lines.join('\n'));
     if (toks.length === 0) return [...lines];
-    return (lead.replace(/[^\n]/g, '') + markRun(mark, joinToks(toks, mark))).split('\n');
+    let attrs = '';
+    let marked = toks;
+    let alert = '';
+    // An inserted alert's `[!NOTE]` stays first and unmarked, or it is no alert.
+    if (mark === 'ins' && ALERT_MARKER_RE.test(toks[0].atom)) {
+        alert = toks[0].atom + (toks.length > 1 ? toks[0].ws : '');
+        marked = toks.slice(1);
+    }
+    if (mark === 'ins' && marked.length > 1 && ATTR_BLOCK_RE.test(marked[marked.length - 1].atom)) {
+        const before = marked[marked.length - 2].ws;
+        attrs = (before.includes('\n') ? '\n' : before) + marked[marked.length - 1].atom;
+        marked = marked.slice(0, -1);
+    }
+    const body = marked.length ? markToks(mark, marked) : '';
+    return (lead.replace(/[^\n]/g, '') + alert + body + attrs).split('\n');
 }
 
 /**
@@ -739,19 +1061,35 @@ function markLines(lines: readonly string[], mark: Mark): string[] {
 function wordDiff(oldText: string, newText: string): { lines: string[]; changed: boolean } {
     const a = tokenize(oldText);
     const b = tokenize(newText);
-    const pairs = lcs(a.toks, b.toks, (x, y) => x.atom === y.atom);
     let out = b.lead;
     let changed = false;
+    // A new alert marker stays first and unmarked, or it is no alert; the old
+    // one, if any, is struck at the start of the body after it.
+    if (b.toks.length && ALERT_MARKER_RE.test(b.toks[0].atom) && a.toks[0]?.atom !== b.toks[0].atom) {
+        // Anything after it on its line would be the alert's title: a lone
+        // marker gets a line of its own before the struck old text.
+        out += b.toks[0].atom + (b.toks.length > 1 ? b.toks[0].ws : '\n');
+        b.toks = b.toks.slice(1);
+        changed = true;
+    }
+    const pairs = lcs(a.toks.map(t => t.atom), b.toks.map(t => t.atom));
     let i = 0;
     let j = 0;
     const stretch = (toA: number, toB: number): void => {
         const dels = a.toks.slice(i, toA);
         const inss = b.toks.slice(j, toB);
-        if (dels.length) out += markRun('del', joinToks(dels, 'del'));
-        if (dels.length && inss.length) out += ' ';
-        if (inss.length) out += markRun('ins', joinToks(inss, 'ins')) + inss[inss.length - 1].ws;
-        else if (dels.length) out += ' ';
-        if (dels.length || inss.length) changed = true;
+        if (!dels.length && !inss.length) return;
+        changed = true;
+        if (inss.length) {
+            if (dels.length) out += `${markToks('del', dels)} `;
+            out += markToks('ins', inss) + inss[inss.length - 1].ws;
+            return;
+        }
+        // Deleted only: the struck words stand where they stood, spaced as they
+        // were from the words around them (`*foo* <del>and *bar*</del>, yes`).
+        if (i > 0 && a.toks[i - 1].ws !== '' && out !== '' && !/\s$/.test(out)) out += ' ';
+        out += markToks('del', dels);
+        if (dels[dels.length - 1].ws !== '') out += ' ';
     };
     for (const [pa, pb] of pairs) {
         stretch(pa, pb);
@@ -810,6 +1148,9 @@ function diffTable(a: readonly string[], b: readonly string[]): { lines: string[
         return tableRow(cells);
     };
     const lines = [textOf([a[0]]) === textOf([b[0]]) ? b[0] : rowDiff(a[0], b[0]), b[1]];
+    // An alignment change cannot carry a mark of its own, but it is a change.
+    const alignment = (row: string) => tableCells(row).map(c => `${c.startsWith(':') ? 'l' : ''}${c.endsWith(':') ? 'r' : ''}`).join('|');
+    if (alignment(a[1]) !== alignment(b[1])) changed = true;
     const rowKey = (r: string) => tableCells(r).join('\0');
     for (const op of diffSeq(a.slice(2), b.slice(2), rowKey,
         (x, y) => tableCells(x).length === tableCells(y).length
@@ -823,6 +1164,52 @@ function diffTable(a: readonly string[], b: readonly string[]): { lines: string[
 }
 
 // ── Rendering ─────────────────────────────────────────────────────────────────
+
+/**
+ * The line an unclosed fence, `$$` formula, comment, raw-HTML block or `:::`
+ * container needs to end where it ended in its own document, or null when it
+ * is closed. Such a block runs to the end of its parent; in a redline more
+ * follows it there (wrappers, removed blocks), which it would swallow whole.
+ */
+function missingCloser(node: Node): string | null {
+    if (node.kind === 'frame') {
+        return node.type === 'container' && !node.tail.length ? CONTAINER_RE.exec(node.head[0])![1] : null;
+    }
+    if (node.kind !== 'leaf') return null;
+    const body = node.body;
+    const text = body.join('\n');
+    switch (node.type) {
+        case 'fence': {
+            const open = FENCE_RE.exec(body[0])!;
+            const close = body.length > 1 ? /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(body[body.length - 1]) : null;
+            return close && close[1][0] === open[1][0] && close[1].length >= open[1].length ? null : open[1];
+        }
+        case 'math':
+            if (body.length === 1) return body[0].trim().slice(2).includes('$$') ? null : '$$';
+            return body[body.length - 1].includes('$$') ? null : '$$';
+        case 'comment':
+        case 'html': {
+            const comment = /^ {0,3}<!--/.exec(body[0]);
+            if (comment) return text.includes('-->', comment[0].length) ? null : '-->';
+            const raw = /^ {0,3}<(script|pre|style|textarea)\b/i.exec(body[0]);
+            return raw && !new RegExp(`</${raw[1]}>`, 'i').test(text) ? `</${raw[1]}>` : null;
+        }
+        default:
+            return null;
+    }
+}
+
+/** A block's lines as written, closed if it ran to the end of its parent (`missingCloser`). */
+function asWritten(node: Node): string[] {
+    const closer = missingCloser(node);
+    return closer === null ? [...node.src] : [...node.src, closer];
+}
+
+/** A leaf's own lines (no caption) as written, closed like `asWritten`. */
+function bodyAsWritten(node: Leaf): string[] {
+    const closer = missingCloser(node);
+    return closer === null ? [...node.body] : [...node.body, closer];
+}
 
 function wrap(cls: string, lines: readonly string[]): string[] {
     return lines.length ? [`<div class="${cls}">`, '', ...lines, '', '</div>'] : [];
@@ -855,11 +1242,39 @@ function markCaption(caption: Leaf, mark: Mark): string[] {
     return (m[1] + markLines(m[2].split('\n'), 'ins').join('\n')).split('\n');
 }
 
+/**
+ * What a deleted fence, formula, indented code block or rule showed, for a
+ * plain code block: a fence's content without its fence lines, an indented
+ * block without its indentation, anything else as written.
+ */
+function deletedSource(node: Leaf): string[] {
+    if (node.type === 'code') return node.body.map(l => deindent(l, 4));
+    if (node.type !== 'fence') return [...node.body];
+    const open = FENCE_RE.exec(node.body[0])!;
+    const last = node.body.length - 1;
+    const close = last > 0 ? /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(node.body[last]) : null;
+    const closed = !!close && close[1][0] === open[1][0] && close[1].length >= open[1].length;
+    const indent = node.body[0].length - node.body[0].trimStart().length;
+    return node.body.slice(1, closed ? last : undefined).map(l => deindent(l, indent));
+}
+
 /** A leaf's own lines marked as wholly inserted or deleted (deleted ones made inert). */
 function markLeafBody(node: Leaf, mark: Mark): string[] {
     switch (node.type) {
         case 'paragraph':
             return markLines(node.body, mark);
+        case 'figure':
+            // An inserted figure stays a bare image paragraph, or applyCaptions
+            // would not number its caption; the wrapper's bar marks it.
+            return mark === 'ins' ? [...node.body] : markLines(node.body, 'del');
+        case 'fence':
+        case 'math':
+        case 'code':
+        case 'hr':
+            // Deleted: a plain code block of what it showed, with no language, so
+            // nothing renders it (a diagram, a formula) and no raw-Markdown pass
+            // (includes, the glossary) reads inside it.
+            return mark === 'ins' ? bodyAsWritten(node) : asCodeBlock(deletedSource(node), '');
         case 'heading': {
             if (mark === 'del') return markLines(headingText(node.body), 'del');
             if (!ATX_RE.test(node.body[0])) return [...markLines(node.body.slice(0, -1), 'ins'), node.body[node.body.length - 1]];
@@ -869,7 +1284,7 @@ function markLeafBody(node: Leaf, mark: Mark): string[] {
         case 'table':
             return markTable(node.body, mark);
         case 'html':
-            return mark === 'ins' ? [...node.body] : asCodeBlock(node.body, 'html');
+            return mark === 'ins' ? bodyAsWritten(node) : asCodeBlock(node.body, '');
         case 'directive':
         case 'abbr':
             return mark === 'ins' ? [...node.body] : markLines(node.body, 'del');
@@ -880,17 +1295,18 @@ function markLeafBody(node: Leaf, mark: Mark): string[] {
         }
         case 'comment':
         case 'linkref':
-            return mark === 'ins' ? [...node.body] : [];
-        default:
-            // Fences, math, indented code, rules and figures cannot hold an inline
-            // mark; the wrapper's bar and REDLINE_CSS's tint say what happened.
-            return [...node.body];
+            return mark === 'ins' ? bodyAsWritten(node) : [];
     }
 }
 
-/** Whether a deleted leaf renders as a different kind of block than it was (a heading as a paragraph). */
+/** Frames whose head can act (an id, a class, a page break, a title, a container's renderer). */
+const ACTING_FRAMES = new Set<FrameType>(['container', 'admonition', 'htmlblock']);
+
+/** Whether a deleted node renders as a different kind of block than it was (a heading as a paragraph). */
 function changesKind(node: Node, mark: Mark): boolean {
-    return mark === 'del' && node.kind === 'leaf' && ['heading', 'html', 'directive', 'footnote', 'abbr'].includes(node.type);
+    if (mark !== 'del') return false;
+    if (node.kind === 'frame') return ACTING_FRAMES.has(node.type);
+    return node.kind === 'leaf' && !['paragraph', 'table', 'comment', 'linkref'].includes(node.type);
 }
 
 /** A whole node marked as inserted or deleted, in its parent's coordinates. */
@@ -904,8 +1320,13 @@ function markNode(node: Node, mark: Mark): string[] {
         return node.items.flatMap((item, k) => [...blanks(k ? item.gap : 0), ...markItem(item, mark, null)]);
     }
     const inner = markSeq(node.children, mark);
-    // A deleted orientation container would still force its own sheet.
-    if (mark === 'del' && node.type === 'container' && (node.name === 'landscape' || node.name === 'portrait')) return inner;
+    if (mark === 'del' && ACTING_FRAMES.has(node.type)) {
+        // A deleted frame acts through nothing: its head (`::: landscape`,
+        // `!!! note "<img …>"`, `<div id=… style=…>`) is shown as struck text,
+        // its closing line is dropped, and its children follow, deleted in turn.
+        const head = markLines(node.head, 'del');
+        return inner.length ? [...head, '', ...inner] : head;
+    }
     return frameLines(node, inner, node.tailGap);
 }
 
@@ -936,24 +1357,29 @@ function frameLines(node: Frame, inner: readonly string[], tailGap: number): str
             // A wrapper's closing `</div>` is an HTML block that runs to the next
             // blank line, and would swallow the closing fence without one.
             const gap = inner.length && /<\/div>\s*$/.test(inner[inner.length - 1]) ? Math.max(tailGap, 1) : tailGap;
-            return [...node.head, ...inner, ...blanks(node.tail.length ? gap : 0), ...node.tail];
+            const closer = missingCloser(node);
+            const tail = closer === null ? node.tail : [closer];
+            return [...node.head, ...inner, ...blanks(tail.length ? gap : 0), ...tail];
         }
     }
 }
 
 /**
- * Appends markdown-it-attrs' `{.cls}` to the end of an item's first paragraph,
- * which puts the class on the `<li>` itself. Null when the line already ends in
- * an attribute block of its own, which the new one would collide with.
+ * Adds `cls` through markdown-it-attrs at the end of an item's first
+ * paragraph, which puts the class on the `<li>` itself. A line that already
+ * ends in an attribute block of its own (`{.mine}`) gets the class added to
+ * that block, so the item keeps both.
  */
-function withItemClass(line: string, cls: string): string | null {
-    return /\}\s*$/.test(line) ? null : `${line} {.${cls}}`;
+function withItemClass(line: string, cls: string): string {
+    if (!/(?:^|[^\\])\{[^{}\n]*\}[ \t]*$/.test(line)) return `${line} {.${cls}}`;
+    const close = line.lastIndexOf('}');
+    return `${line.slice(0, close)} .${cls}${line.slice(close)}`;
 }
 
 /** Item lines whose first paragraph (`firstLen` lines of `inner`) carries `cls` on the `<li>`. */
 function classedItem(item: Frame, inner: string[], firstLen: number, cls: string): string[] {
-    const tagged = firstLen > 0 ? withItemClass(inner[firstLen - 1], cls) : null;
-    if (tagged === null) return frameLines(item, wrap(cls, inner), 0);
+    if (firstLen === 0) return frameLines(item, wrap(cls, inner), 0);
+    const tagged = withItemClass(inner[firstLen - 1], cls);
     return frameLines(item, [...inner.slice(0, firstLen - 1), tagged, ...inner.slice(firstLen)], 0);
 }
 
@@ -1020,10 +1446,10 @@ function renderSeq(ops: ReadonlyArray<Op<Node>>, stats: RedlineStats, item?: { t
 function renderOp(op: Op<Node>, stats: RedlineStats): { lines: string[]; plain: boolean } {
     switch (op.op) {
         case 'equal':
-            return { lines: [...op.b.src], plain: true };
+            return { lines: asWritten(op.b), plain: true };
         case 'added': {
             const node = op.b;
-            if (node.kind === 'leaf' && INVISIBLE.has(node.type)) return { lines: [...node.src], plain: true };
+            if (node.kind === 'leaf' && INVISIBLE.has(node.type)) return { lines: asWritten(node), plain: true };
             stats.added++;
             // A definition renders nowhere in the flow, so a wrapper would be an empty bar.
             if (node.kind === 'leaf' && (node.type === 'footnote' || node.type === 'abbr')) return { lines: markNode(node, 'ins'), plain: true };
@@ -1036,6 +1462,9 @@ function renderOp(op: Op<Node>, stats: RedlineStats): { lines: string[]; plain: 
             return { lines: wrap('rev-removed', markNode(node, 'del')), plain: false };
         }
         case 'changed':
+            // The pairing can meet a block's identical twin (one the alignment
+            // could not place, say two blocks that swapped): that is no change.
+            if (nodeKey(op.a) === nodeKey(op.b)) return { lines: asWritten(op.b), plain: true };
             return renderChanged(op.a, op.b, stats);
     }
 }
@@ -1057,7 +1486,9 @@ function renderChanged(a: Node, b: Node, stats: RedlineStats): { lines: string[]
     // around it, and one would turn a tight parent item loose.
     if (a.kind === 'list' && b.kind === 'list') return { lines: renderList(a, b, stats), plain: true };
     if (a.kind === 'frame' && b.kind === 'frame') {
-        const inner = renderSeq(diffSeq(a.children, b.children, nodeKey, pairable), stats).lines;
+        let ops = diffSeq(a.children, b.children, nodeKey, pairable);
+        if (b.type === 'blockquote' && opensWithAlert(b.children[0])) ops = alertFirst(ops);
+        const inner = renderSeq(ops, stats).lines;
         const lines = frameLines(b, inner, b.tailGap);
         if (textOf(a.head) === textOf(b.head)) return { lines, plain: false };
         stats.changed++;
@@ -1067,6 +1498,20 @@ function renderChanged(a: Node, b: Node, stats: RedlineStats): { lines: string[]
     stats.removed++;
     stats.added++;
     return { lines: [...wrap('rev-removed', markNode(a, 'del')), '', ...wrap('rev-added', markNode(b, 'ins'))], plain: false };
+}
+
+/** Whether `node` is a paragraph that opens with a GitHub alert marker (`[!NOTE]`). */
+function opensWithAlert(node: Node | undefined): boolean {
+    return node?.kind === 'leaf' && node.type === 'paragraph' && ALERT_MARKER_RE.test(tokenize(node.body[0]).toks[0]?.atom ?? '');
+}
+
+/**
+ * Puts the new alert paragraph before any removed blocks ahead of it: the alert
+ * plugin reads the quote's first paragraph, which a struck one would otherwise be.
+ */
+function alertFirst<T>(ops: ReadonlyArray<Op<T>>): Array<Op<T>> {
+    const k = ops.findIndex(op => op.op !== 'removed');
+    return k > 0 ? [ops[k], ...ops.slice(0, k), ...ops.slice(k + 1)] : [...ops];
 }
 
 function renderChangedLeaf(a: Leaf, b: Leaf, stats: RedlineStats): { lines: string[]; plain: boolean } {
@@ -1104,7 +1549,7 @@ function renderChangedLeaf(a: Leaf, b: Leaf, stats: RedlineStats): { lines: stri
             return { lines: [...b.src], plain: true };
         case 'comment':
         case 'linkref':
-            return { lines: [...b.src], plain: true };
+            return { lines: asWritten(b), plain: true };
         default: {
             // Compared whole: the old block as removed, the new one as added. The
             // new caption sits with the new block, where applyCaptions finds it.
@@ -1132,6 +1577,7 @@ function renderList(a: List, b: List, stats: RedlineStats): string[] {
         if (op.op === 'equal') own = [...op.b.src];
         else if (op.op === 'added') { stats.added++; own = markItem(op.b, 'ins', 'rev-added'); }
         else if (op.op === 'removed') { stats.removed++; own = markItem(op.a, 'del', 'rev-removed', restyledMarker(op.a.marker, b)); }
+        else if (nodeKey(op.a) === nodeKey(op.b)) own = [...op.b.src];
         else own = renderChangedItem(op.a, op.b, stats);
         lines.push(...blanks(lines.length ? item.gap : 0), ...own);
     }
@@ -1161,12 +1607,24 @@ export function redlineBody(oldBody: string, newBody: string): RedlineResult {
     const eol = newBody.includes('\r\n') ? '\r\n' : '\n';
     const oldLines = oldBody.split(/\r?\n/);
     const newLines = newBody.split(/\r?\n/);
-    const before = parseBlocks(oldLines, 0, oldLines.length);
-    const after  = parseBlocks(newLines, 0, newLines.length);
-
-    const { lines } = renderSeq(diffSeq(before.nodes, after.nodes, nodeKey, pairable), stats);
-    lines.push(...blanks(after.trailingGap));
-    return { body: lines.join(eol), stats };
+    try {
+        assertShallow(oldLines);
+        assertShallow(newLines);
+        const before = parseBlocks(oldLines, 0, oldLines.length);
+        const after  = parseBlocks(newLines, 0, newLines.length);
+        const { lines } = renderSeq(diffSeq(before.nodes, after.nodes, nodeKey, pairable), stats);
+        lines.push(...blanks(after.trailingGap));
+        return { body: lines.join(eol), stats };
+    } catch (err) {
+        // Nesting past MAX_PARSE_DEPTH (or a stack that runs out anyway): the
+        // comparison falls back to the coarsest correct answer, the old body
+        // removed (as inert text) and the new one added as written.
+        if (!(err instanceof TooDeep) && !(err instanceof RangeError)) throw err;
+        const lines = [...wrap('rev-removed', asCodeBlock(oldLines, '')), '', ...wrap('rev-added', newLines), ''];
+        return { body: lines.join(eol), stats: { added: 1, removed: 1, changed: 0 } };
+    } finally {
+        bagCache.clear();
+    }
 }
 
 /**

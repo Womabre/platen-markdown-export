@@ -6,14 +6,20 @@ import * as path from 'path';
 import { redlineBody, buildRedlineLegend, REDLINE_CSS, type RedlineLabels } from '../redline';
 import { convertMarkdownToHtml, buildGlossary } from '../markdown';
 import { applyCaptions } from '../markdown-extras';
+import { main } from '../index';
+import { ExitError } from '../errors';
 
 let tmpDir: string;
 let docFile: string;
+
+/** A 1×1 PNG; its base64 must never show up in a redline that only deleted it. */
+const PIC_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
 before(() => {
     tmpDir  = fs.mkdtempSync(path.join(os.tmpdir(), 'platen-redline-test-'));
     docFile = path.join(tmpDir, 'doc.md');
     fs.writeFileSync(path.join(tmpDir, 'part.md'), '## Included Part\n\nINCLUDED-SENTINEL\n');
+    fs.writeFileSync(path.join(tmpDir, 'pic.png'), Buffer.from(PIC_B64, 'base64'));
 });
 
 after(() => {
@@ -26,6 +32,39 @@ async function render(body: string): Promise<string> {
     const m = /<div class="github-markdown-content">([\s\S]*)<\/div>\s*<\/div>\s*<\/body>/.exec(html);
     assert.ok(m, 'rendered HTML has a content wrapper');
     return m[1];
+}
+
+/**
+ * Runs a real `--diff` export (`main()`, html mode, no source write) in a
+ * fresh folder holding pic.png and part.md, and returns the redline HTML.
+ */
+async function exportRedline(name: string, oldBody: string, newBody: string, extra: string[] = []): Promise<string> {
+    const folder = fs.mkdtempSync(path.join(tmpDir, `${name}-`));
+    for (const f of ['pic.png', 'part.md']) fs.copyFileSync(path.join(tmpDir, f), path.join(folder, f));
+    const head = '---\nTitle: Redline\nMode: html\n---\n\n';
+    fs.writeFileSync(path.join(folder, 'doc.md'), head + newBody);
+    fs.writeFileSync(path.join(folder, 'old.md'), head + oldBody);
+    await main({ argv: ['--quiet', '--no-bump', '--mode', 'html', '--diff', path.join(folder, 'old.md'), ...extra, path.join(folder, 'doc.md')] });
+    const out = fs.readdirSync(folder).find(f => f.endsWith('_redline.html'));
+    assert.ok(out, `a redline was written in ${folder}`);
+    return fs.readFileSync(path.join(folder, out), 'utf8');
+}
+
+/** The text a reader sees inside every <del>, tags stripped and the common entities decoded. */
+function struckText(html: string): string {
+    return [...html.matchAll(/<del>([\s\S]*?)<\/del>/g)]
+        .map(m => m[1].replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&'))
+        .join(' ');
+}
+
+/** Every <div> opened in `html` is closed, and no close comes before its open. */
+function assertDivsBalanced(html: string): void {
+    let depth = 0;
+    for (const m of html.matchAll(/<div\b[^>]*>|<\/div\s*>/g)) {
+        depth += m[0].startsWith('</') ? -1 : 1;
+        assert.ok(depth >= 0, `a </div> closed more than was opened, at ${m.index}:\n${html}`);
+    }
+    assert.equal(depth, 0, `unbalanced <div>s:\n${html}`);
 }
 
 function count(haystack: string, needle: RegExp): number {
@@ -111,28 +150,71 @@ describe('redlineBody: block wrappers', () => {
 // ── 4. Word diff never splits an inline construct ─────────────────────────────
 
 describe('redlineBody: inline constructs stay whole', () => {
-    const cases: Array<[string, string, string, RegExp, RegExp]> = [
-        ['code span', 'Run `foo bar` now.', 'Run `foo baz` now.', /<del>`foo bar`<\/del>/, /<ins>`foo baz`<\/ins>/],
+    // [name, old, new, the struck text a reader sees, the inserted Markdown as written]
+    const cases: Array<[string, string, string, string, RegExp]> = [
+        ['code span', 'Run `foo bar` now.', 'Run `foo baz` now.', 'foo bar', /<ins>`foo baz`<\/ins>/],
         ['link',      'See [the old docs](https://example.com/a) today.', 'See [the new docs](https://example.com/a) today.',
-            /<del>\[the old docs\]\(https:\/\/example\.com\/a\)<\/del>/, /<ins>\[the new docs\]\(https:\/\/example\.com\/a\)<\/ins>/],
-        ['image',     'Logo ![a b](x.png) here.', 'Logo ![a c](x.png) here.', /<del>!\[a b\]\(x\.png\)<\/del>/, /<ins>!\[a c\]\(x\.png\)<\/ins>/],
+            '[the old docs](https://example.com/a)', /<ins>\[the new docs\]\(https:\/\/example\.com\/a\)<\/ins>/],
+        ['image',     'Logo ![a b](x.png) here.', 'Logo ![a c](x.png) here.', '![a b](x.png)', /<ins>!\[a c\]\(x\.png\)<\/ins>/],
         ['inline HTML', 'A <span class="k">word</span> b.', 'A <span class="j">word</span> b.',
-            /<del><span class="k"><\/del>/, /<ins><span class="j"><\/ins>/],
-        ['math',      'Then $x + 1$ holds.', 'Then $x + 2$ holds.', /<del>\$x \+ 1\$<\/del>/, /<ins>\$x \+ 2\$<\/ins>/],
+            '<span class="k">', /<ins><span class="j"><\/ins>/],
+        ['math',      'Then $x + 1$ holds.', 'Then $x + 2$ holds.', '$x + 1$', /<ins>\$x \+ 2\$<\/ins>/],
     ];
-    for (const [name, oldText, newText, del, ins] of cases) {
-        it(`never splits a ${name}`, () => {
+    for (const [name, oldText, newText, struck, ins] of cases) {
+        it(`never splits a ${name}`, async () => {
             const { body } = redlineBody(`${oldText}\n`, `${newText}\n`);
-            assert.match(body, del, body);
             assert.match(body, ins, body);
+            assert.ok(struckText(await render(body)).includes(struck), `struck "${struck}" whole:\n${body}`);
         });
     }
 
-    it('a changed link still renders as a link on both sides', async () => {
+    it('a changed link renders as a link on the new side and as its text on the old side', async () => {
         const { body } = redlineBody('See [old](https://e.com/a).\n', 'See [new](https://e.com/b).\n');
         const html = await render(body);
-        assert.match(html, /<del><a href="https:\/\/e\.com\/a">old<\/a><\/del>/);
+        assert.ok(!html.includes('href="https://e.com/a"'), html);
+        assert.ok(struckText(html).includes('[old](https://e.com/a)'), html);
         assert.match(html, /<ins><a href="https:\/\/e\.com\/b">new<\/a><\/ins>/);
+    });
+
+    describe('an atom that spans a line break is never cut', () => {
+        const multi = 'Start `code\nspan` then $a +\nb$ then [link\ntext](https://e.com/x) then <a\nhref="https://e.com/y">tag</a> end.';
+        const expectLive = (html: string): void => {
+            assert.ok(!/&lt;\/?(?:ins|del)&gt;/.test(html), `a mark tag ended up as text:\n${html}`);
+            assert.match(html, /<code>code span<\/code>/);
+            assert.ok(html.includes('class="katex"'), 'the formula rendered');
+            assert.ok(!/katex[\s\S]*?<(?:ins|del)>[\s\S]*?<\/annotation>/.test(html), 'no mark inside the formula');
+            assert.match(html, /<a href="https:\/\/e\.com\/x">link\s+text<\/a>/);
+            assert.match(html, /<a\s+href="https:\/\/e\.com\/y">tag<\/a>/);
+        };
+
+        it('in an added paragraph', async () => {
+            const result = redlineBody('Kept.\n', `Kept.\n\n${multi}\n`);
+            expectLive(await render(result.body));
+        });
+
+        it('in the inserted words of a changed paragraph', async () => {
+            const result = redlineBody('Alpha beta gamma.\n', `Alpha ${multi}\n`);
+            expectLive(await render(result.body));
+        });
+
+        it('a formula KaTeX closes at the start of the next line (a $ variable in prose)', async () => {
+            const prose = 'Run $vault = Get-Service x\n$name then more words.';
+            for (const body of [redlineBody('Kept.\n', `Kept.\n\n${prose}\n`).body, redlineBody('Alpha beta.\n', `Alpha ${prose}\n`).body]) {
+                const html = await render(body);
+                assert.ok(html.includes('class="katex"'), html);
+                assert.ok(!/&lt;\/?(?:ins|del)&gt;/.test(html), `a mark tag ended up inside the formula:\n${html}`);
+            }
+        });
+
+        it('in deleted text, which shows each one whole as text', async () => {
+            const html = await render(redlineBody(`Kept.\n\n${multi}\n`, 'Kept.\n').body);
+            assert.ok(!/&lt;\/?(?:ins|del)&gt;/.test(html), html);
+            const text = struckText(html).replace(/\s+/g, ' ');
+            for (const piece of ['code span', '$a + b$', '[link text](https://e.com/x)', '<a href="https://e.com/y">']) {
+                assert.ok(text.includes(piece), `"${piece}" in ${text}`);
+            }
+            assert.ok(!html.includes('class="katex"'), 'a deleted formula is not rendered');
+        });
     });
 });
 
@@ -236,7 +318,7 @@ describe('redlineBody: deleted content is inert', () => {
     it('a deleted [!approvals] directive is not left on a line of its own', () => {
         const { body } = redlineBody('Text.\n\n[!approvals]\n', 'Text.\n');
         assert.ok(!/^[ \t]*\[!approvals\][ \t]*$/im.test(body), body);
-        assert.match(body, /\\\[!approvals\\\]/);
+        assert.match(body, /<del>[^\n]*approvals[^\n]*<\/del>/);
     });
 
     it('a deleted caption line does not create a numbered caption', async () => {
@@ -338,6 +420,295 @@ describe('redlineBody: stats', () => {
         const oldBody = 'Alpha stays.\n\nBravo changes here.\n\nCharlie goes away entirely.\n';
         const newBody = 'Alpha stays.\n\nBravo changed here.\n\nDelta is brand new content.\n\nEcho too.\n';
         assert.deepEqual(redlineBody(oldBody, newBody).stats, { added: 2, removed: 1, changed: 1 });
+    });
+});
+
+// ── 9. A deleted thing is only ever shown as the text of what it was ─────────
+
+describe('redlineBody: deleted blocks are text, never live', () => {
+    /** Renders the redline of `gone` deleted between two kept paragraphs. */
+    async function deleted(gone: string): Promise<{ html: string; body: string }> {
+        const { body, stats } = redlineBody(`Before.\n\n${gone}\n\nAfter.\n`, 'Before.\n\nAfter.\n');
+        assert.ok(stats.removed >= 1, `counted as removed: ${JSON.stringify(stats)}`);
+        const html = await render(body);
+        assertDivsBalanced(html);
+        assert.match(html, /<\/div>\s*<p>After\.<\/p>/, `"After." is outside the wrapper:\n${html}`);
+        return { html, body };
+    }
+
+    for (const lang of ['mermaid', 'dot']) {
+        it(`a deleted ${lang} fence is shown as source, not rendered as a diagram`, async () => {
+            const { html } = await deleted(`\`\`\`${lang}\ngraph-source A -> B\n\`\`\``);
+            assert.ok(!/mermaid-block|graphviz-block|data-src=|diagram-figure/.test(html), html);
+            assert.match(inside(html, 'div', 'rev-removed'), /<pre[\s\S]*graph-source A -(?:&gt;|>) B[\s\S]*<\/pre>/);
+        });
+    }
+
+    it('a deleted indented code block cannot be expanded by the include pass', async () => {
+        const { html } = await deleted('    [!include](part.md)');
+        assert.ok(!html.includes('INCLUDED-SENTINEL'), html);
+        assert.match(inside(html, 'div', 'rev-removed'), /<pre[\s\S]*\[!include\]\(part\.md\)[\s\S]*<\/pre>/);
+    });
+
+    it('a deleted $$ block cannot be expanded by the include pass and is not rendered as a formula', async () => {
+        const { html } = await deleted('$$\n[!include](part.md)\nx^2\n$$');
+        assert.ok(!html.includes('INCLUDED-SENTINEL'), html);
+        assert.ok(!html.includes('katex'), html);
+        assert.match(inside(html, 'div', 'rev-removed'), /<pre[\s\S]*x\^2[\s\S]*<\/pre>/);
+    });
+
+    it('a deleted fence keeps no language, so nothing highlights or renders it', async () => {
+        const { body } = await deleted('```js\nconst a = 1;\n```');
+        assert.ok(!/^`{3,}js/m.test(body), body);
+    });
+
+    it('a deleted rule draws no rule', async () => {
+        const { html } = await deleted('***');
+        assert.ok(!html.includes('<hr'), html);
+    });
+
+    it('a deleted figure and a deleted inline image are shown as their Markdown, with no <img>', async () => {
+        const { html } = await deleted('![Logo](pic.png)\n\nFigure: The logo\n\nText with ![icon](pic.png) inline and ![remote](https://example.invalid/r.png).');
+        assert.ok(!/<img\b/.test(html), html);
+        assert.ok(!html.includes('data:'), html);
+        const text = struckText(html);
+        for (const piece of ['![Logo](pic.png)', '![icon](pic.png)', '![remote](https://example.invalid/r.png)']) assert.ok(text.includes(piece), piece);
+        assert.ok(!applyCaptions(html).includes('caption-figure'), 'no numbered caption');
+    });
+
+    it('raw HTML in deleted text is shown as text and cannot close or open an element', async () => {
+        const { html } = await deleted(
+            'One </div> two </del> three <div> four <style>p{color:red}</style> five <script>alert(1)</script>'
+            + ' six <img src="pic.png"> seven <h2 id="zz">Zed</h2> eight <!-- note --> nine <https://e.com/auto>.');
+        assert.ok(!/<img\b|<style|<script|id="zz"|<h2/.test(html), html);
+        const text = struckText(html);
+        for (const piece of ['</div>', '</del>', '<div>', '<style>', '<script>', '<img src="pic.png">', '<h2 id="zz">', '<!-- note -->', 'nine']) {
+            assert.ok(text.includes(piece), `"${piece}" shown struck in:\n${html}`);
+        }
+    });
+
+    it('a deleted raw HTML tag at the start of a line is text too', async () => {
+        const { html } = await deleted('<h2 id="zz">Zed</h2>\n\n<img src="pic.png">');
+        assert.ok(!/<img\b|id="zz"|<h2/.test(html), html);
+    });
+
+    it('a deleted inline footnote creates no footnote and renumbers none', async () => {
+        const oldBody = 'Kept[^a] text.\n\nGone ^[an inline note] text.\n\nAlso kept[^b].\n\n[^a]: First.\n\n[^b]: Second.\n';
+        const newBody = 'Kept[^a] text.\n\nAlso kept[^b].\n\n[^a]: First.\n\n[^b]: Second.\n';
+        const html = await render(redlineBody(oldBody, newBody).body);
+        assert.equal(count(html, /<li id="fn\d+" class="footnote-item"/), 2, html);
+        assert.ok(html.includes('class="footnotes"'), html);
+        assert.ok(!html.slice(html.indexOf('class="footnotes"')).includes('an inline note'), 'not among the footnotes');
+        assert.ok(struckText(html).includes('^[an inline note]'), html);
+    });
+
+    it('a deleted attribute block is literal text and sets no id or class', async () => {
+        const { html } = await deleted('Para text {#dupid .cls}');
+        assert.ok(!/id="dupid"|class="cls"/.test(html), html);
+        assert.ok(struckText(html).includes('{#dupid .cls}'), html);
+    });
+
+    it('a deleted <div> with an id and a page break keeps neither', async () => {
+        const { html } = await deleted('<div id="dupid" style="page-break-before: always">\n\nInner text.\n\n</div>');
+        assert.ok(!/id="dupid"|page-break-before/.test(html.replace(/<del>[\s\S]*?<\/del>/g, '')), html);
+        assert.ok(struckText(html).includes('Inner text.'));
+    });
+
+    it('a deleted admonition cannot act through its title', async () => {
+        const { html } = await deleted('!!! note "Title with <img src=pic.png> and [^q]"\n    Body text.\n\n[^q]: Q note.');
+        assert.ok(!/<img\b|admonition-note|footnote-ref/.test(html), html);
+        const text = struckText(html);
+        assert.ok(text.includes('Title with <img src=pic.png> and [^q]'), text);
+        assert.ok(text.includes('Body text.'), text);
+    });
+
+    for (const head of ['::: columns', '::: note Careful', '::: landscape']) {
+        it(`a deleted "${head}" container has no live head`, async () => {
+            const { html } = await deleted(`${head}\nInside it.\n:::`);
+            assert.ok(!/md-columns|admonition|landscape/.test(html.replace(/<del>[\s\S]*?<\/del>/g, '')), html);
+            assert.ok(struckText(html).includes('Inside it.'));
+        });
+    }
+
+    it('a deleted blockquote alert is not an alert', async () => {
+        const { html } = await deleted('> [!WARNING]\n> Careful.');
+        assert.ok(!/markdown-alert/.test(html), html);
+    });
+});
+
+describe('main() --diff: deleted content reads no file', () => {
+    it('a deleted local image is neither inlined nor read', async () => {
+        const html = await exportRedline('img', 'Intro.\n\n![Logo](pic.png)\n\nOutro.\n', 'Intro.\n\nOutro.\n');
+        assert.ok(!html.includes(PIC_B64.slice(0, 40)), 'the image bytes are not in the export');
+        assert.ok(!/<img[^>]*pic\.png/.test(html));
+    });
+
+    it('--strict does not fail on a deleted image whose file is gone', async () => {
+        await assert.doesNotReject(exportRedline('strict', 'Intro.\n\n![Gone](missing.png)\n\nText ![x](missing2.png).\n', 'Intro.\n', ['--strict']));
+    });
+
+    it('--strict still fails on an added image whose file is gone (the control)', async () => {
+        await assert.rejects(exportRedline('strict-ctl', 'Intro.\n', 'Intro.\n\n![Gone](missing.png)\n', ['--strict']),
+            (err: unknown) => err instanceof ExitError && err.exitCode === 6);
+    });
+});
+
+// ── 10. Scale ─────────────────────────────────────────────────────────────────
+
+/** `n` paragraphs of 30 words, each drawn from a vocabulary no other call with a different `tag` shares. */
+function paragraphs(n: number, tag: string): string[] {
+    let seed = tag.split('').reduce((s, c) => s * 31 + c.charCodeAt(0), 7) >>> 0;
+    const next = () => (seed = (seed * 1103515245 + 12345) >>> 0);
+    return Array.from({ length: n }, () => Array.from({ length: 30 }, () => `${tag}${next() % 5000}`).join(' ') + '.');
+}
+
+describe('redlineBody: scale', () => {
+    it('a fully rewritten document of 1,500 paragraphs finishes well within 5 s', () => {
+        const started = Date.now();
+        const { stats } = redlineBody(paragraphs(1500, 'o').join('\n\n') + '\n', paragraphs(1500, 'n').join('\n\n') + '\n');
+        const elapsed = Date.now() - started;
+        assert.ok(elapsed < 5000, `took ${elapsed} ms`);
+        assert.equal(stats.added + stats.removed + stats.changed > 0, true);
+    });
+
+    it('past the alignment cap an unchanged block is never marked or counted', () => {
+        const fence = '```js\nconst same = 1;\n```';
+        const dup = '```js\nconst dup = 2;\n```';
+        const oldP = paragraphs(2300, 'o');
+        const newP = paragraphs(2300, 'n');
+        const doc = (p: string[]) => [...p.slice(0, 700), dup, ...p.slice(700, 1100), fence, ...p.slice(1100, 1800), dup, ...p.slice(1800)].join('\n\n') + '\n';
+        const { body, stats } = redlineBody(doc(oldP), doc(newP));
+        assert.equal(stats.changed, 0, JSON.stringify(stats));
+        assert.equal(stats.removed, 2300, JSON.stringify(stats));
+        assert.equal(stats.added, 2300, JSON.stringify(stats));
+        assert.equal(count(body, /const same = 1;/), 1, 'shown once, not as removed + added');
+        assert.equal(count(body, /const dup = 2;/), 2);
+        for (const m of body.matchAll(/^```js$/gm)) {
+            const before = body.slice(0, m.index).trimEnd();
+            assert.ok(!before.endsWith('<div class="rev-removed">') && !before.endsWith('<div class="rev-added">'), 'not inside a wrapper');
+        }
+    });
+
+    it('a pair of identical blocks the pairing meets is never shown as changed', () => {
+        // Moved past each other: one of them cannot be aligned, and the leftover must not be paired with its twin.
+        const { stats, body } = redlineBody('```\nA\n```\n\n```\nB\n```\n', '```\nB\n```\n\n```\nA\n```\n');
+        assert.equal(stats.changed, 0, body);
+    });
+
+    it('thousands of nested ::: containers (no indentation at all) degrade instead of crashing', () => {
+        const levels = 3000;
+        const deep = (w: string) => [
+            ...Array.from({ length: levels }, (_, k) => `${':'.repeat(levels + 3 - k)} note`), w,
+            ...Array.from({ length: levels }, (_, k) => ':'.repeat(k + 3)),
+        ].join('\n') + '\n';
+        const started = Date.now();
+        const result = redlineBody(deep('old'), deep('new'));
+        assert.ok(Date.now() - started < 5000, `took ${Date.now() - started} ms`);
+        assert.ok(result.stats.added + result.stats.removed + result.stats.changed > 0);
+        assert.ok(result.body.includes('new'));
+    });
+
+    for (const [name, line] of [['blockquote', '> '], ['list', '- ']] as const) {
+        it(`thousands of nested ${name} levels degrade to removed + added instead of crashing`, () => {
+            const deep = (w: string) => Array.from({ length: 6000 }, (_, k) => (name === 'list' ? '  '.repeat(k) + line : line.repeat(k + 1)) + w).join('\n') + '\n';
+            const started = Date.now();
+            const result = redlineBody(deep('old'), deep('new'));
+            assert.ok(Date.now() - started < 5000, `took ${Date.now() - started} ms`);
+            assert.ok(result.stats.added + result.stats.removed + result.stats.changed > 0);
+            assert.ok(result.body.includes('new'));
+        });
+    }
+});
+
+// ── 11. Smaller cases ─────────────────────────────────────────────────────────
+
+describe('redlineBody: smaller cases', () => {
+    it('an added item keeps its own class next to the redline one', async () => {
+        const html = await render(redlineBody('- one\n', '- one\n- two {.mine}\n').body);
+        assert.match(html, /<li class="(?:mine rev-added|rev-added mine)">/, html);
+    });
+
+    it('a changed item keeps its own class next to the redline one', async () => {
+        const html = await render(redlineBody('- one\n- two old {.mine}\n', '- one\n- two new {.mine}\n').body);
+        assert.match(html, /<li class="(?:mine rev-changed|rev-changed mine)">/, html);
+        assert.equal(count(html, /<p>/), 0, 'the list stays tight');
+    });
+
+    it('a deleted stretch sits between the words around it, not glued to one and spaced from punctuation', async () => {
+        const html = await render(redlineBody('Uses *foo* and *bar*, yes.\n', 'Uses *foo*, yes.\n').body);
+        assert.match(html, /Uses <em>foo<\/em> <del>and <em>bar<\/em><\/del>, yes\./, html);
+    });
+
+    it('a line with text between two comments is a visible block: its deletion is shown and counted', async () => {
+        const { body, stats } = redlineBody('Kept.\n\n<!-- a --> visible text <!-- b -->\n', 'Kept.\n');
+        assert.equal(stats.removed, 1);
+        assert.ok((await render(body)).includes('visible text'));
+    });
+
+    it('a table whose only change is its alignment row is a changed table', () => {
+        const { stats } = redlineBody('Intro.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n', 'Intro.\n\n| a | b |\n|:--|--:|\n| 1 | 2 |\n');
+        assert.equal(stats.changed, 1);
+    });
+});
+
+// ── 12. Found by the random-edit battery ──────────────────────────────────────
+
+describe('redlineBody: blocks that ran to the end of their document', () => {
+    for (const [name, open] of [['fence', '```'], ['$$ formula', '$$'], ['comment', '<!--'], ['::: container', '::: note Title']] as const) {
+        it(`an unclosed ${name} in the new document does not swallow what the redline puts after it`, async () => {
+            const oldBody = 'Intro.\n\nGone at the end.\n';
+            const newBody = `Intro.\n\n${open}\nopen to the end\n`;
+            const html = await render(redlineBody(oldBody, newBody).body);
+            assertDivsBalanced(html);
+            assert.ok(struckText(html).includes('Gone at the end.'), `the removed paragraph is still shown, struck:\n${html}`);
+        });
+    }
+
+    it('an unclosed fence inside a container is closed inside it', async () => {
+        const html = await render(redlineBody('::: note T\nKept.\n\nGone.\n:::\n', '::: note T\nKept.\n\n```\nopen\n:::\n').body);
+        assertDivsBalanced(html);
+        assert.ok(struckText(html).includes('Gone.'), html);
+    });
+});
+
+describe('redlineBody: alerts and tables as markdown-it reads them', () => {
+    it('an added alert is still an alert', async () => {
+        const html = await render(redlineBody('Intro.\n', 'Intro.\n\n> [!NOTE]\n> Added note.\n').body);
+        assert.match(html, /markdown-alert-note/, html);
+        assert.match(html, /<ins>Added note\.<\/ins>/);
+    });
+
+    it('an added alert whose marker stands alone in its first paragraph is still an alert', async () => {
+        const html = await render(redlineBody('Intro.\n', 'Intro.\n\n> [!NOTE]\n>\n> Body paragraph.\n').body);
+        assert.match(html, /markdown-alert-note/, html);
+    });
+
+    it('an alert changed to a lone marker keeps the new type and strikes the old text below it', async () => {
+        const html = await render(redlineBody('Intro.\n\n> [!NOTE] Old title\n> Body.\n', 'Intro.\n\n> [!TIP]\n').body);
+        assert.match(html, /markdown-alert-tip/, html);
+        const title = /<p class="markdown-alert-title">([\s\S]*?)<\/p>/.exec(html);
+        assert.ok(title && !title[1].includes('<del>'), `struck text is not the title:\n${html}`);
+        assert.ok(struckText(html).includes('Old title'), html);
+    });
+
+    it('an alert whose old first paragraph was removed is still an alert', async () => {
+        const html = await render(redlineBody('Intro.\n\n> [!NOTE]\n', 'Intro.\n\n> [!NOTE]\n> A whole new body for the note, many words long.\n').body);
+        assert.match(html, /markdown-alert-note/, html);
+    });
+
+    it('an alert whose type changed is the new type, with the old marker struck', async () => {
+        const html = await render(redlineBody('Intro.\n\n> [!NOTE]\n> Body.\n', 'Intro.\n\n> [!TIP]\n> Body.\n').body);
+        assert.match(html, /markdown-alert-tip/, html);
+        assert.ok(struckText(html).includes('[!NOTE]'), html);
+    });
+
+    it('a pipe line over a bare --- is a heading, not a table, so its deleted words stay out of it', async () => {
+        const { body, stats } = redlineBody('Intro.\n\nMode: pdf | html | debug\n---\n', 'Intro.\n\nMode: pdf | html | none\n---\n');
+        assert.deepEqual(stats, { added: 0, removed: 0, changed: 1 });
+        const html = await render(body);
+        assert.ok(!html.includes('<table'), html);
+        assert.equal(count(html, /<h2\b/), 1, html);
+        assert.ok(!/<h2[\s\S]*?debug[\s\S]*?<\/h2>/.test(html), `the deleted word reaches no heading:\n${html}`);
     });
 });
 

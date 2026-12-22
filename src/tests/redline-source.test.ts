@@ -139,6 +139,65 @@ describe('readOldRevision: failures map to exit 3', () => {
         });
         assert.equal(new Set(messages).size, 3);
     });
+
+    // What execFileSync throws when its timeout kills git, and when git prints more than maxBuffer.
+    const killed: Array<[string, string, RegExp]> = [
+        ['a git call that times out', 'ETIMEDOUT', /did not answer|timed out/i],
+        ['git output larger than the buffer', 'ENOBUFS', /too large|more than/i],
+    ];
+    for (const [name, code, message] of killed) {
+        for (const step of ['is-inside-work-tree', 'verify', 'show']) {
+            it(`${name} during ${step} has its own message`, () => {
+                const git = fakeGit(args => {
+                    if (args.includes(`--${step}`) || args[0] === step) throw Object.assign(new Error(`spawnSync git ${code}`), { code });
+                    if (args.includes('--is-inside-work-tree')) return 'true\n';
+                    if (args[0] === 'rev-parse') return `${SHA}\n`;
+                    return 'old\n';
+                });
+                try {
+                    readOldRevision('v0.1', DOC, { ...noFiles, execFileSync: git.exec });
+                    assert.fail('expected a throw');
+                } catch (err) {
+                    assert.ok(err instanceof ExitError, String(err));
+                    assert.equal(err.exitCode, 3);
+                    assert.match(err.message, message);
+                    assert.doesNotMatch(err.message, /unknown git ref|not inside a git repository|does not exist at/);
+                }
+            });
+        }
+    }
+});
+
+describe('readOldRevision: the environment git runs with', () => {
+    function envSeen(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv[] {
+        const seen: NodeJS.ProcessEnv[] = [];
+        const exec: GitExec = (_file, args, options) => {
+            seen.push(options.env ?? {});
+            if (args.includes('--is-inside-work-tree')) return 'true\n';
+            if (args[0] === 'rev-parse') return `${SHA}\n`;
+            return 'old\n';
+        };
+        readOldRevision('v1', DOC, { ...noFiles, execFileSync: exec, env });
+        return seen;
+    }
+
+    it('drops every variable that points git at another repository, and never prompts', () => {
+        const redirecting = {
+            GIT_DIR: '/elsewhere/.git', GIT_WORK_TREE: '/elsewhere', GIT_INDEX_FILE: '/elsewhere/index',
+            GIT_OBJECT_DIRECTORY: '/elsewhere/objects', GIT_ALTERNATE_OBJECT_DIRECTORIES: '/elsewhere/alt',
+            GIT_NAMESPACE: 'ns', GIT_COMMON_DIR: '/elsewhere/.git', GIT_CONFIG_PARAMETERS: "'core.worktree'='/elsewhere'",
+            GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.worktree', GIT_CONFIG_VALUE_0: '/elsewhere',
+        };
+        const seen = envSeen({ PATH: '/usr/bin', HOME: '/home/x', GIT_CEILING_DIRECTORIES: '/tmp', ...redirecting });
+        assert.ok(seen.length >= 3);
+        for (const env of seen) {
+            for (const name of Object.keys(redirecting)) assert.equal(env[name], undefined, name);
+            assert.equal(env.GIT_TERMINAL_PROMPT, '0');
+            assert.equal(env.GIT_OPTIONAL_LOCKS, '0');
+            assert.equal(env.PATH, '/usr/bin', 'the rest of the environment is kept');
+            assert.equal(env.GIT_CEILING_DIRECTORIES, '/tmp', 'a variable that only limits discovery is kept');
+        }
+    });
 });
 
 describe('readOldRevision: real git', () => {
@@ -171,6 +230,28 @@ describe('readOldRevision: real git', () => {
         assert.equal(exitCodeOf(() => readOldRevision('no-such-tag', path.join(repo, 'docs', 'spec.md'), { cwd: repo })), 3);
         fs.writeFileSync(path.join(repo, 'docs', 'later.md'), 'New.\n');
         assert.equal(exitCodeOf(() => readOldRevision('rev-1', path.join(repo, 'docs', 'later.md'), { cwd: repo })), 3);
+    });
+
+    it('reads the document\'s own repository even when GIT_DIR points at another one', (t) => {
+        if (!hasGit) { t.skip('git not installed'); return; }
+        const other = fs.mkdtempSync(path.join(os.tmpdir(), 'platen-redline-other-'));
+        try {
+            const git = (...args: string[]) => execFileSync('git', args, { cwd: other, stdio: 'ignore' });
+            git('init', '-q');
+            fs.mkdirSync(path.join(other, 'docs'));
+            fs.writeFileSync(path.join(other, 'docs', 'spec.md'), 'The OTHER repository.\n');
+            git('add', '.');
+            git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'other');
+            git('tag', 'rev-1');
+            const doc = path.join(repo, 'docs', 'spec.md');
+            const result = readOldRevision('rev-1', doc, {
+                cwd: repo,
+                env: { ...process.env, GIT_DIR: path.join(other, '.git'), GIT_WORK_TREE: other },
+            });
+            assert.equal(result.text, 'Revision one.\n');
+        } finally {
+            fs.rmSync(other, { recursive: true, force: true });
+        }
     });
 
     it('a directory that is not a repository exits 3', (t) => {

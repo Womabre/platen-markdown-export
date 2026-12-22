@@ -486,7 +486,7 @@ platen-markdown-export --diff v1.2 --mode pdf spec.md # against a tag
 platen-markdown-export --diff spec-rev1.md spec.md    # against a file
 ```
 
-Inserted text is green and underlined, deleted text red and struck through, and every block that was added, removed or changed has a bar in the margin: green, red or amber. A legend at the top gives the three counts and what the document was compared with, in the document's `Lang`. Paragraphs are compared word by word, tables row by row and lists item by item. A code block, a formula, a diagram or an image cannot carry marks inside it, so the old one is shown as removed and the new one as added.
+Inserted text is green and underlined, deleted text red and struck through, and every block that was added, removed or changed has a bar in the margin: green, red or amber. A legend at the top gives the three counts and what the document was compared with, in the document's `Lang`. Paragraphs are compared word by word, tables row by row and lists item by item. A code block, a formula, a diagram or an image cannot carry marks inside it, so the new one is shown as added and the old one as removed.
 
 The redline is written beside the ordinary output as `<name>_Rev<r>_redline.<ext>`, so it never replaces the document it is a picture of; `--output` names the file instead. A redline run never writes the source document, with or without `--no-bump`, and `--diff` cannot be combined with `--release`, `--watch` or `--inspect`. With `--strict`, a warning still refuses the export.
 
@@ -494,7 +494,7 @@ What a redline does not show:
 
 - **Frontmatter.** Only the body is compared. The cover, the revision table and the header are those of the current version.
 - **Included files.** The comparison runs on the document's own text, before includes are resolved. A changed `[!include]` line is shown; a change inside the included file is not.
-- **Deleted structure.** A deleted heading is shown struck through as ordinary text, so it is not in the table of contents and takes no number. A deleted `[!include]`, caption or footnote is shown as the text it was and does nothing.
+- **Deleted content, as it rendered.** Whatever was deleted is shown as the text it was, and does nothing. A deleted heading is struck through as ordinary text, so it is not in the table of contents and takes no number. A deleted image is its Markdown, struck through: the file is not read and need not exist any more. A deleted diagram, formula or code block is its source in a plain code block. A deleted `[!include]`, link, footnote, caption, HTML tag or `{.class}` block is literal text. Only what is added or unchanged is rendered.
 - **A changed heading** is shown as the old text struck through, followed by the new heading.
 
 A value that is not an existing file is read as a git ref, and git is then asked for the document at that ref. A value that starts with `-` or contains `:` is refused (exit 2); an unknown ref, a document that did not exist at that ref, or a folder outside any repository is exit 3.
