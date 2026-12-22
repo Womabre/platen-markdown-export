@@ -149,6 +149,8 @@ export const FRONTMATTER_KEYS: readonly FrontmatterKeySpec[] = [
       description: 'Sensitivity label in the top-right margin.' },
     { key: 'Review Date', schema: {},
       description: 'The day (YYYY-MM-DD) the document must be reviewed again. Once past, the export warns and --lint reports review-overdue.' },
+    { key: 'Uncontrolled Copy', schema: { type: ['string', 'boolean'] },
+      description: 'A line up the right margin of every PDF page with the export date: true for the standard phrase of Lang, or your own phrase.' },
     { key: 'TOC Depth', schema: { type: 'integer', minimum: 1, maximum: 6 },
       description: 'Deepest heading level listed in the table of contents.' },
     { key: 'Page Size', schema: str,

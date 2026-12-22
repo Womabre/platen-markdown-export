@@ -203,6 +203,21 @@ function parseApprovals(raw: unknown): ApprovalEntry[] {
 }
 
 /**
+ * `Uncontrolled Copy`: true for the standard phrase of the document's language,
+ * any other text as the phrase itself, null when off.
+ */
+function parseUncontrolledCopy(raw: unknown): true | string | null {
+    if (raw == null || raw === false) return null;
+    if (typeof raw === 'object' && !(raw instanceof Date)) {
+        log('WARNING: Uncontrolled Copy must be true, false or a phrase; ignoring');
+        return null;
+    }
+    const value = scalarText(raw).replace(/\s+/g, ' ').trim();
+    if (value === '' || /^(false|no|off|0)$/i.test(value)) return null;
+    return /^(true|yes|on|1)$/i.test(value) ? true : value;
+}
+
+/**
  * `Review Date`: a real calendar day written YYYY-MM-DD, or null with a warning.
  *
  * `yaml` is the frontmatter as written. YAML turns an unquoted date into a
@@ -510,7 +525,7 @@ export function extractFrontmatter(
         orientation: 'portrait',
         coverPage: true, footerLogo: null, coverSlogan: null,
         coverAddress: null, coverFooterLogo: null, coverTitleColor: null,
-        reviewDate: null,
+        reviewDate: null, uncontrolledCopy: null,
     };
 
     if (!markdownFile) return empty;
@@ -652,6 +667,7 @@ export function extractFrontmatter(
             return str || null;
         })(),
         reviewDate:       parseReviewDate(at('Review Date'), yaml),
+        uncontrolledCopy: parseUncontrolledCopy(at('Uncontrolled Copy')),
     };
 }
 

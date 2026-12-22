@@ -295,6 +295,13 @@ export function horizontalMarginMm(margins: string): number {
     return p[1] + p[3];
 }
 
+/** The right component of a 1–4 value CSS margin shorthand, in mm. */
+export function rightMarginMm(margins: string): number {
+    const p = marginPartsMm(margins);
+    // 1 → all sides; from two values on, the second is the right one.
+    return p[1] ?? p[0];
+}
+
 /**
  * Vertical space a body figure has to leave for the page chrome.
  *

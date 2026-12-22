@@ -328,6 +328,13 @@
     "Review Date": {
       "description": "The day (YYYY-MM-DD) the document must be reviewed again. Once past, the export warns and --lint reports review-overdue."
     },
+    "Uncontrolled Copy": {
+      "description": "A line up the right margin of every PDF page with the export date: true for the standard phrase of Lang, or your own phrase.",
+      "type": [
+        "string",
+        "boolean"
+      ]
+    },
     "TOC Depth": {
       "description": "Deepest heading level listed in the table of contents.",
       "type": "integer",

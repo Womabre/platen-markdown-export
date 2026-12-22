@@ -15,6 +15,7 @@ import { resolveExportPlan, resolveThemeName, resolveInputPaths, type ExportPlan
 import { log, logResult }            from './logger';
 import { extractFrontmatter, isReleasedStatus } from './frontmatter';
 import { convertMarkdownToHtml } from './markdown';
+import { buildUncontrolledCopyCss } from './uncontrolled-copy';
 import { isReviewOverdue, reviewDateWarnings, reviewLintFindings } from './review-date';
 import { openSourceDocument, type SourceDocument } from './source-writeback';
 import { inlineImages, injectLogoElements, checkLocalImages, type PageGeometry } from './images';
@@ -191,6 +192,7 @@ export async function buildHtmlPipeline(
     coverPromise: Promise<CoverPage | null>,
     fallbackFontsPromise: Promise<string>,
     deps?: Set<string>,
+    now: Date = new Date(),
 ): Promise<string> {
     const { title, revisions, revisionsVisible,
             revision, header, footer, date, author, status, style,
@@ -268,6 +270,7 @@ export async function buildHtmlPipeline(
         iconStyles,
         buildHljsStyleBlock(),
         cover ? `${pageCss}\n${cover.css}` : pageCss,
+        buildUncontrolledCopyCss(fm.uncontrolledCopy, fm.lang, { pageSize, margins, orientation }, now),
         `<style>${MERMAID_CSS}</style>`,
         `<style>${GRAPHVIZ_CSS}</style>`,
         `<style>${INFOGRAPHIC_CSS}</style>`,
@@ -828,7 +831,7 @@ export async function main(opts: { inWatch?: boolean; argv?: string[]; now?: Dat
 
     return executeExport({
         inputFile, htmlFile, markdownFile, isMarkdownInput, fm, source, renderSource,
-        stylesheetPath, plan, weasyprintPath, open, strict,
+        stylesheetPath, plan, weasyprintPath, open, strict, now,
     });
 }
 
@@ -852,6 +855,8 @@ interface ExecuteOptions {
     weasyprintPath: string | null;
     open: boolean;
     strict: boolean;
+    /** The clock for the dates the export itself writes. Default: now. */
+    now?: Date;
 }
 
 /**
@@ -1006,7 +1011,7 @@ export async function executeExport(o: ExecuteOptions): Promise<ExportResult> {
             log(`Overwriting existing output: ${path.basename(outputFile)}`);
         log(`Output     : ${outputFile}`);
 
-        const processed = await buildHtmlPipeline(htmlContent, htmlFile, stylesheetPath, fm, coverPromise, fallbackFontsPromise, dependencies);
+        const processed = await buildHtmlPipeline(htmlContent, htmlFile, stylesheetPath, fm, coverPromise, fallbackFontsPromise, dependencies, o.now);
         await runExport(processed, { weasyprintPath: weasyprintPath!, htmlFile, pdfFile: outputFile, dpi, pdfVariant, mode: pdfMode, startMs, open });
     }
 

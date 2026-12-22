@@ -316,6 +316,8 @@ export interface FrontmatterData {
     coverTitleColor: string | null;
     /** `Review Date` as YYYY-MM-DD: the day the document has to be looked at again. */
     reviewDate: string | null;
+    /** The `Uncontrolled Copy` margin line: true for the standard phrase, or the document's own. PDF only. */
+    uncontrolledCopy: true | string | null;
 }
 
 /**

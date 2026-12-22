@@ -35,6 +35,9 @@ export interface DocumentLabels {
     redlineRemoved:      string;
     redlineChanged:      string;
     redlineComparedWith: string;
+    /** The `Uncontrolled Copy` margin line: "<uncontrolledCopy> - <exportedOn> <date>". */
+    uncontrolledCopy: string;
+    exportedOn:       string;
 }
 
 const LABELS: Record<string, DocumentLabels> = {
@@ -46,6 +49,7 @@ const LABELS: Record<string, DocumentLabels> = {
         approvalsHeading: 'Approval', approvalRole: 'Role', approvalName: 'Name', approvalDate: 'Date', approvalSignature: 'Signature',
         registerHeading: 'Document register', registerDocument: 'Document', registerRevision: 'Revision', registerStatus: 'Status', registerDate: 'Date',
         redlineHeading: 'Changes', redlineAdded: 'Added', redlineRemoved: 'Removed', redlineChanged: 'Changed', redlineComparedWith: 'Compared with',
+        uncontrolledCopy: 'Uncontrolled copy', exportedOn: 'exported',
     },
     nl: {
         glossaryHeading: 'Afkortingen', glossaryAbbr: 'Afkorting', glossaryDef: 'Omschrijving',
@@ -55,6 +59,7 @@ const LABELS: Record<string, DocumentLabels> = {
         approvalsHeading: 'Goedkeuring', approvalRole: 'Rol', approvalName: 'Naam', approvalDate: 'Datum', approvalSignature: 'Handtekening',
         registerHeading: 'Documentenoverzicht', registerDocument: 'Document', registerRevision: 'Revisie', registerStatus: 'Status', registerDate: 'Datum',
         redlineHeading: 'Wijzigingen', redlineAdded: 'Toegevoegd', redlineRemoved: 'Verwijderd', redlineChanged: 'Gewijzigd', redlineComparedWith: 'Vergeleken met',
+        uncontrolledCopy: 'Niet-beheerste kopie', exportedOn: 'geëxporteerd op',
     },
     de: {
         glossaryHeading: 'Abkürzungen', glossaryAbbr: 'Abkürzung', glossaryDef: 'Beschreibung',
@@ -64,6 +69,7 @@ const LABELS: Record<string, DocumentLabels> = {
         approvalsHeading: 'Freigabe', approvalRole: 'Rolle', approvalName: 'Name', approvalDate: 'Datum', approvalSignature: 'Unterschrift',
         registerHeading: 'Dokumentenverzeichnis', registerDocument: 'Dokument', registerRevision: 'Revision', registerStatus: 'Status', registerDate: 'Datum',
         redlineHeading: 'Änderungen', redlineAdded: 'Hinzugefügt', redlineRemoved: 'Entfernt', redlineChanged: 'Geändert', redlineComparedWith: 'Verglichen mit',
+        uncontrolledCopy: 'Nicht gelenkte Kopie', exportedOn: 'exportiert am',
     },
     fr: {
         glossaryHeading: 'Abréviations', glossaryAbbr: 'Abréviation', glossaryDef: 'Description',
@@ -73,6 +79,7 @@ const LABELS: Record<string, DocumentLabels> = {
         approvalsHeading: 'Approbation', approvalRole: 'Rôle', approvalName: 'Nom', approvalDate: 'Date', approvalSignature: 'Signature',
         registerHeading: 'Registre des documents', registerDocument: 'Document', registerRevision: 'Révision', registerStatus: 'Statut', registerDate: 'Date',
         redlineHeading: 'Modifications', redlineAdded: 'Ajouté', redlineRemoved: 'Supprimé', redlineChanged: 'Modifié', redlineComparedWith: 'Comparé à',
+        uncontrolledCopy: 'Copie non maîtrisée', exportedOn: 'exportée le',
     },
     es: {
         glossaryHeading: 'Abreviaturas', glossaryAbbr: 'Abreviatura', glossaryDef: 'Descripción',
@@ -82,6 +89,7 @@ const LABELS: Record<string, DocumentLabels> = {
         approvalsHeading: 'Aprobación', approvalRole: 'Función', approvalName: 'Nombre', approvalDate: 'Fecha', approvalSignature: 'Firma',
         registerHeading: 'Registro de documentos', registerDocument: 'Documento', registerRevision: 'Revisión', registerStatus: 'Estado', registerDate: 'Fecha',
         redlineHeading: 'Cambios', redlineAdded: 'Añadido', redlineRemoved: 'Eliminado', redlineChanged: 'Modificado', redlineComparedWith: 'Comparado con',
+        uncontrolledCopy: 'Copia no controlada', exportedOn: 'exportada el',
     },
 };
 
