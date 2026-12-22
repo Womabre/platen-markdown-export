@@ -40,6 +40,8 @@ export interface DocumentLabels {
     /** The `Uncontrolled Copy` margin line: "<uncontrolledCopy> - <exportedOn> <date>". */
     uncontrolledCopy: string;
     exportedOn:       string;
+    /** What a review comment (`{>> … <<}`) is introduced with: "<reviewComment>: …". */
+    reviewComment: string;
 }
 
 const LABELS: Record<string, DocumentLabels> = {
@@ -53,6 +55,7 @@ const LABELS: Record<string, DocumentLabels> = {
         registerHeading: 'Document register', registerDocument: 'Document', registerRevision: 'Revision', registerStatus: 'Status', registerDate: 'Date',
         redlineHeading: 'Changes', redlineAdded: 'Added', redlineRemoved: 'Removed', redlineChanged: 'Changed', redlineComparedWith: 'Compared with',
         uncontrolledCopy: 'Uncontrolled copy', exportedOn: 'exported',
+        reviewComment: 'Comment',
     },
     nl: {
         glossaryHeading: 'Afkortingen', glossaryAbbr: 'Afkorting', glossaryDef: 'Omschrijving',
@@ -64,6 +67,7 @@ const LABELS: Record<string, DocumentLabels> = {
         registerHeading: 'Documentenoverzicht', registerDocument: 'Document', registerRevision: 'Revisie', registerStatus: 'Status', registerDate: 'Datum',
         redlineHeading: 'Wijzigingen', redlineAdded: 'Toegevoegd', redlineRemoved: 'Verwijderd', redlineChanged: 'Gewijzigd', redlineComparedWith: 'Vergeleken met',
         uncontrolledCopy: 'Niet-beheerste kopie', exportedOn: 'geëxporteerd op',
+        reviewComment: 'Opmerking',
     },
     de: {
         glossaryHeading: 'Abkürzungen', glossaryAbbr: 'Abkürzung', glossaryDef: 'Beschreibung',
@@ -75,6 +79,7 @@ const LABELS: Record<string, DocumentLabels> = {
         registerHeading: 'Dokumentenverzeichnis', registerDocument: 'Dokument', registerRevision: 'Revision', registerStatus: 'Status', registerDate: 'Datum',
         redlineHeading: 'Änderungen', redlineAdded: 'Hinzugefügt', redlineRemoved: 'Entfernt', redlineChanged: 'Geändert', redlineComparedWith: 'Verglichen mit',
         uncontrolledCopy: 'Nicht gelenkte Kopie', exportedOn: 'exportiert am',
+        reviewComment: 'Kommentar',
     },
     fr: {
         glossaryHeading: 'Abréviations', glossaryAbbr: 'Abréviation', glossaryDef: 'Description',
@@ -86,6 +91,7 @@ const LABELS: Record<string, DocumentLabels> = {
         registerHeading: 'Registre des documents', registerDocument: 'Document', registerRevision: 'Révision', registerStatus: 'Statut', registerDate: 'Date',
         redlineHeading: 'Modifications', redlineAdded: 'Ajouté', redlineRemoved: 'Supprimé', redlineChanged: 'Modifié', redlineComparedWith: 'Comparé à',
         uncontrolledCopy: 'Copie non maîtrisée', exportedOn: 'exportée le',
+        reviewComment: 'Commentaire',
     },
     es: {
         glossaryHeading: 'Abreviaturas', glossaryAbbr: 'Abreviatura', glossaryDef: 'Descripción',
@@ -97,6 +103,7 @@ const LABELS: Record<string, DocumentLabels> = {
         registerHeading: 'Registro de documentos', registerDocument: 'Documento', registerRevision: 'Revisión', registerStatus: 'Estado', registerDate: 'Fecha',
         redlineHeading: 'Cambios', redlineAdded: 'Añadido', redlineRemoved: 'Eliminado', redlineChanged: 'Modificado', redlineComparedWith: 'Comparado con',
         uncontrolledCopy: 'Copia no controlada', exportedOn: 'exportada el',
+        reviewComment: 'Comentario',
     },
 };
 

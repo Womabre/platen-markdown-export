@@ -79,6 +79,14 @@ The doing half. `main()` parses, resolves and validates, then hands a resolved `
 - **Text is counted as shown, not as stored**: one long shared string can be used by every cell of a sheet.
 - **Why no spreadsheet library**: includes resolve synchronously under CommonJS on Node 20, and the readers that were compared (December 2026) are asynchronous or ESM-only and take no size limits.
 - Every refusal is a `WorkbookError`, which `includeAsWorkbook` turns into a WARNING. Any other exception is a bug and is not caught.
+## Review marks (`review-marks.ts`, `review-syntax.ts`)
+
+- **Two steps.** `lowerReviewMarks` runs on each raw body before its includes are resolved and replaces every CriticMarkup mark with a placeholder; `registerReviewMarks` turns placeholders into elements during the render. The raw passes in between (includes, image re-basing, variables, the glossary, the TOC cleanup) and markdown-it's split of a table row would otherwise act on a comment or on deleted text. Both travel hex-encoded inside their placeholder. A new raw pass goes after the lowering.
+- **Code is decided by the block parser** (`lowerMarks` in `markdown.ts`), not by a fence regex. A delimiter that marks nothing becomes a literal placeholder, because markdown-it-attrs would take `{++ x ++}` for attributes and drop the text.
+- **Notes leave headings, captions and figure paragraphs** in a core rule right after inline parsing, before the anchors, the TOC, the caption index and the PDF outline read them back as text.
+- **Whole blocks** go through the redline's own code (`markBlocks`), so deleted blocks are inert by one implementation. `redline.ts` treats a mark as one atom (`REVIEW_MARK_SOURCE`).
+- **`--inspect` resolves includes to count**, with progress lines off: stdout is the JSON.
+- **No width of its own on `.review-comment`.** Horizontal padding or borders there make WeasyPrint start about half of all long notes on a new line; the bar belongs to the label.
 
 ## Lint (`lint.ts`)
 

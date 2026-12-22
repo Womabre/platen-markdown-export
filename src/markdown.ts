@@ -48,6 +48,8 @@ import {
 import { registerCodeTitles } from './code-titles';
 import { registerStepsLayout } from './steps';
 import { registerQrFence } from './qr';
+import { lowerReviewMarks, registerReviewMarks, restoreReviewMarks, reviewMarkWarnings, stripReviewMarks,
+         type ReviewTally } from './review-marks';
 
 // ── CJS/ESM dual-module compatibility ────────────────────────────────────────
 // Some packages (markdown-it-anchor, markdown-it-attrs, …) ship both CJS and
@@ -362,10 +364,7 @@ function fenceLines(body: string, lineCount: number): boolean[] {
     // No fence without three of one marker: most included fragments stop here.
     if (!/`{3}|~{3}/.test(body)) return inFence;
 
-    const md = blockStructureParser();
-    const tokens: ReturnType<MarkdownIt.MarkdownIt['parse']> = [];
-    md.block.parse(body.replace(/\r\n/g, '\n').replace(/\r/g, ' '), md, {}, tokens);
-    for (const token of tokens) {
+    for (const token of blockTokens(body)) {
         if (token.type !== 'fence' || !token.map) continue;
         for (let i = token.map[0]; i < token.map[1] && i < lineCount; i++) inFence[i] = true;
     }
@@ -381,6 +380,31 @@ const INCLUDE_RE = new RegExp(
     + String.raw`([^)#"']+?\.xls[bmx]?)(?:#([^\r\n]*?))?`
     + String.raw`|([^)#"']+?)(?:(#L\d+(?:-L?\d+)?)|#region=([^\r\n]*?))?`
     + String.raw`)(?:[ \t]+["']([^"']*)["'])?\)[ \t]*$`, 'gim');
+/** The block tokens of `body`, with the line numbers of `split('\n')` (see `fenceLines`). */
+function blockTokens(body: string): ReturnType<MarkdownIt.MarkdownIt['parse']> {
+    const md = blockStructureParser();
+    const tokens: ReturnType<MarkdownIt.MarkdownIt['parse']> = [];
+    md.block.parse(body.replace(/\r\n/g, '\n').replace(/\r/g, ' '), md, {}, tokens);
+    return tokens;
+}
+
+/** `lowerReviewMarks` with this module's parser. What `outsideFences` leaves alone holds no marks either. */
+function lowerMarks(body: string, tally: ReviewTally): string {
+    return lowerReviewMarks(body, tally, text => ({
+        tokens: blockTokens(text),
+        fenced: outsideFences(text, plain => plain.replace(/[^\n]/g, '')).split('\n').map(line => line !== ''),
+    }));
+}
+
+/**
+ * How many review marks an export of this document would find, the documents
+ * it includes counted in. Reads them; renders nothing.
+ */
+export function countReviewMarks(mdFile: string, source: string): number {
+    const review: ReviewTally = { marks: 0 };
+    resolveIncludes(lowerMarks(frontMatter(source).body, review), path.dirname(mdFile), new Set(), 0, undefined, undefined, review);
+    return review.marks;
+}
 
 /**
  * Replaces `[!include](path/to/file.md)` directives with the content of the
@@ -418,6 +442,9 @@ const INCLUDE_RE = new RegExp(
  *             whole, in reading order, for the `Document Register`. It is not
  *             handed down: a document an included document includes is part of
  *             that document, not a second entry in the binder.
+ * @param review Optional count of review marks. Given one, the marks of every
+ *             included Markdown file are lowered as it is read, before anything
+ *             else looks at its text; `body` itself is the caller's to lower.
  */
 export function resolveIncludes(
     body: string,
@@ -426,6 +453,7 @@ export function resolveIncludes(
     depth = 0,
     deps?: Set<string>,
     documents?: IncludedDocument[],
+    review?: ReviewTally,
 ): string {
     if (depth >= MAX_INCLUDE_DEPTH) {
         log(`WARNING: Include nesting deeper than ${MAX_INCLUDE_DEPTH} levels — not expanding further`);
@@ -493,12 +521,14 @@ export function resolveIncludes(
             // it is meant to drop into the surrounding prose.
             if (range || region !== undefined) {
                 return rewriteRelativeImagePaths(
-                    resolveIncludes(excerpt, childDir, childVisited, depth + 1, deps), childDir);
+                    resolveIncludes(review ? lowerMarks(excerpt, review) : excerpt,
+                        childDir, childVisited, depth + 1, deps, undefined, review), childDir);
             }
 
-            documents?.push(describeIncludedDocument(absPath, attributes, includedBody));
+            const lowered = review ? lowerMarks(includedBody, review) : includedBody;
+            documents?.push(describeIncludedDocument(absPath, attributes, stripReviewMarks(lowered)));
 
-            let resolved = resolveIncludes(stripMarkdownToc(includedBody), childDir, childVisited, depth + 1, deps);
+            let resolved = resolveIncludes(stripMarkdownToc(lowered), childDir, childVisited, depth + 1, deps, undefined, review);
             if (revision) {
                 log(`  Appending Rev. ${revision} to first heading of included file`);
                 resolved = appendRevisionToFirstHeading(resolved, revision);
@@ -691,10 +721,13 @@ const CONTAINER_TYPES = [
  * markdown-it-anchor generates the heading ID *after* markdown-it-attrs has already
  * stripped the attribute block, so the actual ID is just `migration-information`.
  * This function corrects both the display text and the anchor before rendering.
+ *
+ * A review mark in a link text is no attribute block: this also runs on the
+ * source file an export writes back, and must not delete a reviewer's comment.
  */
 export function cleanTocAttrs(body: string): string {
     return body.replace(
-        /(\[[^\]]+?)\s*(\{[^}]+\})\s*\](\(#[^)]*\))/g,
+        /(\[[^\]]+?)\s*(\{(?!>>|\+\+|--|==|~~)[^}]+\})\s*\](\(#[^)]*\))/g,
         (_, textPart: string, attrsBlock: string, anchorPart: string) => {
             // Compute the slug suffix the attrs block added to the anchor.
             // e.g. "{.page-break-before}" → "-page-break-before"
@@ -725,8 +758,9 @@ export function cleanTocAttrs(body: string): string {
  *
  * @param trademarkSymbols The `Trademark Symbols` key: off keeps `(c)`, `(tm)`
  *                         and `(r)` as typed.
+ * @param lang             The document's `Lang`, for the label of a review comment.
  */
-async function buildRenderingParser(trademarkSymbols: boolean): Promise<MarkdownIt.MarkdownIt> {
+async function buildRenderingParser(trademarkSymbols: boolean, lang = 'en'): Promise<MarkdownIt.MarkdownIt> {
     // These two ship ESM-only (no CJS build) in their current majors. A plain
     // `import` would down-level to `require()` under our CommonJS output and
     // throw ERR_REQUIRE_ESM on Node < 22; a real dynamic `import()` — which
@@ -808,6 +842,7 @@ async function buildRenderingParser(trademarkSymbols: boolean): Promise<Markdown
     registerLayoutContainers(md);
     registerRedlineMarks(md);
     registerCodeTitles(md);
+    registerReviewMarks(md, lang);
 
     for (const t of CONTAINER_TYPES) {
         md.use(container, t, containerConfig(t));
@@ -845,10 +880,16 @@ export async function convertMarkdownToHtml(
     // `extractFrontmatter` already applies the `Lang` key's default.
     const lang = fm.lang;
 
+    // Review marks come before everything that reads the text: what a reviewer
+    // struck or remarked must not be included, substituted or defined.
+    const review: ReviewTally = { marks: 0 };
+    const reviewed = lowerMarks(rawBody, review);
+
     // Includes are resolved first so variable substitution reaches included
     // files too.
     const documents: IncludedDocument[] = [];
-    let body = resolveIncludes(rawBody, path.dirname(mdFile), new Set(), 0, deps, documents);
+    let body = resolveIncludes(reviewed, path.dirname(mdFile), new Set(), 0, deps, documents, review);
+    for (const warning of reviewMarkWarnings(review.marks, fm.status)) log(warning);
     if (Object.keys(fm.variables).length) body = applyVariables(body, fm.variables);
 
     // After the variables, so what the frontmatter says about a signature is
@@ -874,11 +915,11 @@ export async function convertMarkdownToHtml(
         else log('WARNING: Document Register has nothing to list: no document is included whole');
     }
 
-    const md = await buildRenderingParser(fm.trademarkSymbols);
+    const md = await buildRenderingParser(fm.trademarkSymbols, lang);
 
     // In front of the content, where they stay in a document with no table of
     // contents; with one, `placeFrontBlocks` moves each to its side of it.
-    const content: string = [...frontBlocks, hideFrontmatterTable(md.render(cleanTocAttrs(body)))].join('\n');
+    const content: string = [...frontBlocks, hideFrontmatterTable(restoreReviewMarks(md.render(cleanTocAttrs(body))))].join('\n');
     const glossaryHtml    = buildGlossary(body, lang);
     const katexStyleBlock = documentUsesKatex(content) ? buildKatexStyleBlock() : '';
 

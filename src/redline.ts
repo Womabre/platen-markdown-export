@@ -51,6 +51,7 @@
  */
 import { escHtml } from './frontmatter';
 import { literal } from './strings';
+import { REVIEW_MARK_SOURCE } from './review-syntax';
 
 export interface RedlineStats { added: number; removed: number; changed: number }
 export interface RedlineResult { body: string; stats: RedlineStats }
@@ -60,7 +61,7 @@ export interface RedlineLabels { heading: string; added: string; removed: string
 
 type LeafType =
     | 'paragraph' | 'figure' | 'heading' | 'fence' | 'math' | 'code' | 'table' | 'html' | 'comment'
-    | 'hr' | 'directive' | 'footnote' | 'abbr' | 'linkref';
+    | 'hr' | 'directive' | 'footnote' | 'abbr' | 'linkref' | 'review';
 
 interface Leaf {
     kind: 'leaf';
@@ -145,6 +146,9 @@ const HTML_LONE_TAG_RE =
     /^ {0,3}(?:<[A-Za-z][\w-]*(?:\s+[^\s"'=<>`/]+(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?>|<\/[A-Za-z][\w-]*\s*>)[ \t]*$/;
 /** HTML that wraps Markdown between its open and close lines, and is parsed as a frame. */
 const HTML_FRAME_RE = /^ {0,3}<(details|div|section|aside|article|figure|center)\b[^>]*>/i;
+
+/** A review mark (`{>> … <<}`, `{++ … ++}`, …), matched whole at `lastIndex`. */
+const REVIEW_MARK_RE = new RegExp(REVIEW_MARK_SOURCE, 'y');
 
 const isBlank = (line: string): boolean => BLANK_RE.test(line);
 
@@ -356,6 +360,9 @@ function parseOne(lines: string[], i: number, to: number, stop: Stop): { node: N
     const line = lines[i];
     const take = (type: LeafType, next: number) => ({ node: leaf(type, lines.slice(i, next)), next });
 
+    const review = reviewBlockEnd(lines, i, to, stop);
+    if (review !== null) return take('review', review);
+
     if (isFenceOpen(line)) {
         const open = FENCE_RE.exec(line)!;
         let j = i + 1;
@@ -518,6 +525,25 @@ function parseOne(lines: string[], i: number, to: number, stop: Stop): { node: N
 }
 
 /**
+ * The end (exclusive) of a review mark that starts at `lines[i]`, runs over
+ * more than one line and has those lines to itself, or null. Such a mark may
+ * hold whole blocks, so it is compared as one: a wrapper written between its
+ * delimiters would be read as part of what it marks.
+ */
+function reviewBlockEnd(lines: string[], i: number, to: number, stop: Stop): number | null {
+    if (!/^ {0,3}\{(?:>>|==|\+\+|--|~~)/.test(lines[i])) return null;
+    const text = lines.slice(i, to).join('\n');
+    REVIEW_MARK_RE.lastIndex = text.indexOf('{');
+    const mark = REVIEW_MARK_RE.exec(text)?.[0];
+    if (!mark?.includes('\n')) return null;
+    const after = text.slice(text.indexOf('{') + mark.length);
+    if (!/^[ \t]*(?:\n|$)/.test(after)) return null;
+    const end = i + mark.split('\n').length;
+    for (let k = i; k < end; k++) if (rawStopsAt(stop, lines[k])) return null;
+    return end;
+}
+
+/**
  * The end (exclusive) of a raw block that starts at `lines[i]` and ends on the
  * line `ends` accepts, or where a raw stop cuts it, or at `to`.
  */
@@ -606,6 +632,7 @@ interface Tok { atom: string; ws: string }
 const ATOM_START = new Set(['`', '$', '<', '[', '!', '{', '*', '_', '~', '=', '+', '^']);
 
 const STICKY_ATOMS: RegExp[] = [
+    REVIEW_MARK_RE,                                                                // review mark
     /\$\$[\s\S]+?\$\$/y,                                                           // display math
     /<!--[\s\S]*?-->/y,                                                            // comment
     /<[A-Za-z][A-Za-z0-9.+-]{1,31}:[^\s<>]*>/y,                                    // autolink
@@ -677,7 +704,7 @@ function matchAtom(text: string, pos: number): string | null {
  * unescaped `$`, which is not preceded by a space or tab nor followed by a
  * digit. A line break inside is fine, so a formula can cross a soft break.
  */
-function inlineMath(text: string, pos: number): string | null {
+export function inlineMath(text: string, pos: number): string | null {
     const next = text[pos + 1];
     if (next === undefined || next === ' ' || next === '\t') return null;
     let close = pos + 1;
@@ -1026,7 +1053,8 @@ function neutralise(atom: string): string {
     return literalText(atom);
 }
 
-function neutraliseText(text: string): string {
+/** `text` made inert (see `neutralise`), on one line: emphasis and code spans stay, the rest is literal. */
+export function neutraliseText(text: string): string {
     const { lead, toks } = tokenize(text);
     return lead.replace(/\s+/g, ' ') + toks.map(t => neutralise(t.atom) + t.ws.replace(/\s+/g, ' ')).join('');
 }
@@ -1137,8 +1165,8 @@ function wordDiff(oldText: string, newText: string): { lines: string[]; changed:
 
 // ── Tables ────────────────────────────────────────────────────────────────────
 
-/** Splits a pipe-table row into its cells, honouring `\|`. */
-function tableCells(row: string): string[] {
+/** Splits a pipe-table row into its cells, honouring `\|` and a `|` inside a review mark. */
+export function tableCells(row: string): string[] {
     let text = row.trim();
     if (text.startsWith('|')) text = text.slice(1);
     if (/(?:^|[^\\])\|$/.test(text)) text = text.slice(0, -1);
@@ -1146,6 +1174,11 @@ function tableCells(row: string): string[] {
     let cell = '';
     for (let k = 0; k < text.length; k++) {
         if (text[k] === '\\' && k + 1 < text.length) { cell += text[k] + text[k + 1]; k++; continue; }
+        if (text[k] === '{') {
+            REVIEW_MARK_RE.lastIndex = k;
+            const mark = REVIEW_MARK_RE.exec(text)?.[0];
+            if (mark) { cell += mark; k += mark.length - 1; continue; }
+        }
         if (text[k] === '|') { cells.push(cell.trim()); cell = ''; continue; }
         cell += text[k];
     }
@@ -1339,6 +1372,8 @@ function markLeafBody(node: Leaf, mark: Mark): string[] {
             return markTable(node.body, mark);
         case 'html':
             return mark === 'ins' ? bodyAsWritten(node) : inertCodeBlock(node.body);
+        case 'review':
+            return mark === 'ins' ? [...node.body] : inertCodeBlock(node.body);
         case 'directive':
         case 'abbr':
             return mark === 'ins' ? [...node.body] : markLines(node.body, 'del');
@@ -1647,6 +1682,35 @@ function renderChangedItem(a: Frame, b: Frame, stats: RedlineStats): string[] {
 }
 
 // ── Public API ────────────────────────────────────────────────────────────────
+
+/** Whether `text` is one paragraph (or one image) and nothing else, so an inline mark can hold it. */
+export function isOneParagraph(text: string): boolean {
+    const lines = text.split(/\r?\n/);
+    try {
+        const { nodes } = parseBlocks(lines, 0, lines.length);
+        return nodes.length === 1 && nodes[0].kind === 'leaf' && (nodes[0].type === 'paragraph' || nodes[0].type === 'figure');
+    } catch (err) {
+        if (!(err instanceof TooDeep)) throw err;
+        return false;
+    }
+}
+
+/**
+ * `text` marked as a whole as inserted or deleted, block by block, inside one
+ * `<div class="…">`: what a redline draws for added and removed blocks, for the
+ * review marks that hold whole blocks. Deleted blocks are inert, by the same
+ * code and the same rules as a redline's.
+ */
+export function markBlocks(text: string, mark: 'ins' | 'del', cls: string): string {
+    const lines = text.split(/\r?\n/);
+    try {
+        assertShallow(lines);
+        return wrap(cls, markSeq(parseBlocks(lines, 0, lines.length).nodes, mark)).join('\n');
+    } catch (err) {
+        if (!(err instanceof TooDeep)) throw err;
+        return wrap(cls, mark === 'del' ? inertCodeBlock(lines) : lines).join('\n');
+    }
+}
 
 /**
  * Compares two Markdown BODIES (frontmatter already stripped, includes NOT yet

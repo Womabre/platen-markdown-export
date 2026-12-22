@@ -15,7 +15,7 @@ import { buildPreviewCover } from './preview-cover';
 import { resolveExportPlan, resolveThemeName, resolveInputPaths, type ExportPlan } from './plan';
 import { log, logResult }            from './logger';
 import { extractFrontmatter, isReleasedStatus } from './frontmatter';
-import { convertMarkdownToHtml } from './markdown';
+import { convertMarkdownToHtml, countReviewMarks } from './markdown';
 import { buildUncontrolledCopyCss } from './uncontrolled-copy';
 import { isReviewOverdue, reviewDateWarnings, reviewLintFindings } from './review-date';
 import { openSourceDocument, type SourceDocument } from './source-writeback';
@@ -37,6 +37,7 @@ import { buildQrCss } from './qr';
 import { applyCallouts, checkCallouts } from './callouts';
 import { documentLabels }           from './labels';
 import { FRONT_BLOCKS_CSS, hasFrontBlocks } from './front-blocks';
+import { buildReviewCss } from './review-marks';
 import { lintRenderedHtml, type LintRule } from './lint';
 import { REDLINE_CSS } from './redline';
 import { findRefProblems, resolveNumberedRefs } from './numbered-refs';
@@ -300,6 +301,7 @@ export async function buildHtmlPipeline(
         hasCodeTitles(htmlContent) ? `<style>${CODE_TITLE_CSS}</style>` : '',
         buildStepsCss(htmlContent, style),
         buildQrCss(htmlContent),
+        buildReviewCss(htmlContent),
         buildPageRefCss(fm.lang),
         buildStyleOverrideCss(style),
     ].filter(Boolean).join('\n');
@@ -379,6 +381,7 @@ export async function buildHtmlExportPipeline(
         hasCodeTitles(htmlContent) ? `<style>${CODE_TITLE_CSS}</style>` : '',
         buildStepsCss(htmlContent, style, true),
         buildQrCss(htmlContent),
+        buildReviewCss(htmlContent),
         `<style>${HTML_BANNER_CSS}</style>`,
         wantsCopy ? buildCopyButtonCss(copyAccentColor(style)) : '',
         buildStyleOverrideCss(style),
@@ -754,7 +757,11 @@ export async function main(opts: { inWatch?: boolean; argv?: string[]; now?: Dat
     // wanted — a caller asking what a document says must not be able to change
     // it. The source handle is open but no output lands on this path, so it never writes.
     if (inspect) {
-        logResult(JSON.stringify(describeDocument(fm, markdownFile, now), null, 2));
+        // Counting review marks reads the included documents, and their progress
+        // lines must not end up in the JSON on stdout.
+        setQuiet(true);
+        const reviewMarks = markdownFile && source ? countReviewMarks(markdownFile, source.content) : 0;
+        logResult(JSON.stringify(describeDocument(fm, markdownFile, now, reviewMarks), null, 2));
         return NOTHING_EXPORTED;
     }
 
@@ -1151,7 +1158,7 @@ function logDefaultsUsed(defaults: FrontmatterDefaults, markdownFile: string | n
     for (const [file, keys] of byFile) log(`Frontmatter defaults from ${file}: ${keys.join(', ')}`);
 }
 
-export function describeDocument(fm: FrontmatterData, file: string | null, now: Date = new Date()): Record<string, unknown> {
+export function describeDocument(fm: FrontmatterData, file: string | null, now: Date = new Date(), reviewMarks = 0): Record<string, unknown> {
     const last = fm.revisions.at(-1) ?? null;
     return {
         file,
@@ -1171,6 +1178,8 @@ export function describeDocument(fm: FrontmatterData, file: string | null, now: 
         reviewOverdue: isReviewOverdue(fm.reviewDate, now),
         /** Sign-off rows still missing a name or a date. */
         approvalsOpen: fm.approvals.filter(a => !a.name.trim() || !a.date.trim()).length,
+        /** Review marks (CriticMarkup) still in the text, included documents counted in. */
+        reviewMarks,
         // Hoisted out of `revisions` because it is the one a release acts on, and
         // a caller should not have to know that "last" means "outgoing".
         lastRevision: last,
