@@ -19,6 +19,7 @@ COPY src ./src
 # platform binaries as optional dependencies, and Playwright is one itself.
 RUN npm run build \
  && rm -rf dist/tests dist/.tsbuildinfo \
+ && chmod +x dist/index.js \
  && npm prune --omit=dev
 
 
@@ -32,13 +33,10 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright \
     HOME=/home/platen
 
 WORKDIR /app
+# The dependencies first and the CLI itself last: the layer below downloads
+# Chromium, and it is rebuilt only when a dependency changes, not on every
+# change to the source.
 COPY --from=build /app/node_modules ./node_modules
-COPY --from=build /app/dist ./dist
-COPY package.json ./
-COPY themes ./themes
-COPY templates ./templates
-COPY assets ./assets
-COPY schema ./schema
 
 # One layer for everything apt touches, so the package lists are removed in the
 # layer that fetched them. `playwright install --with-deps` adds the libraries
@@ -55,12 +53,18 @@ RUN apt-get update \
  && node node_modules/playwright/cli.js install --with-deps chromium \
  && rm -rf /var/lib/apt/lists/* \
  && ln -s /app/dist/index.js /usr/local/bin/platen-markdown-export \
- && chmod +x /app/dist/index.js \
  # Writable by any uid: `docker run --user "$(id -u):$(id -g)"` is how output
  # lands in a mounted folder with the caller's ownership, and that uid has no
  # home of its own for the asset cache.
  && mkdir -p /home/platen /work \
  && chmod 1777 /home/platen /work
+
+COPY --from=build /app/dist ./dist
+COPY package.json ./
+COPY themes ./themes
+COPY templates ./templates
+COPY assets ./assets
+COPY schema ./schema
 
 # Documents are data, and a diagram in one runs in a browser: not as root.
 USER node
