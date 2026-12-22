@@ -666,7 +666,7 @@ The export renders them as a table with a fourth, empty column to sign in. It st
 
 Both blocks appear in the PDF and the HTML export. The VS Code live preview does not show them.
 
-**Fill in and sign off in the PDF.** `PDF Forms: true` makes the PDF a form. Every task-list checkbox can be ticked, one written as `[x]` starts ticked, and the empty name, date and signature cells of the sign-off table are text fields. A cell that has a value in `Approvals` stays text. The signature field takes a typed name; it is not a digital signature, and nothing locks the document after it is filled in. PDF only: the HTML export and the live preview show the same checkboxes as before.
+**Fill in and sign off in the PDF.** `PDF Forms: true` makes the PDF a form. Every task-list checkbox can be ticked, one written as `[x]` starts ticked, and the empty name, date and signature cells of the sign-off table are text fields. A cell that has a value in `Approvals` stays text. The signature field takes a typed name; it is not a digital signature, and nothing locks the document after it is filled in. PDF only: the HTML export and the live preview show the same checkboxes as before. A PDF with text fields is larger: so that a reader can type any character, it carries the whole font of the cell and not only the letters the page uses, which adds 1 to 2 MB with the default theme's font. Checkboxes alone add nothing.
 
 A PDF conformance level (`PDF Variant`) may not allow it. An ordinary PDF and PDF/UA can be a form. In PDF/A and PDF/X the fields WeasyPrint makes are not valid, so there the export raises a warning and writes the static checkboxes and the empty table. The same goes for a WeasyPrint without `--pdf-forms`.
 
