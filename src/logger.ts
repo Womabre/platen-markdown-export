@@ -123,6 +123,18 @@ export function logNotice(message: string): void {
     console.error(`${clr(A.gray, stamp(), stderrTTY)}  ${clr(A.yellow, `ℹ  NOTICE: ${message}`, stderrTTY)}`);
 }
 
+/**
+ * One line of a batch: a document's result, or the summary. Always visible like
+ * `logResult`, on stdout like it, without the blank lines around a single result.
+ */
+export function logLine(message: string): void {
+    const code = message.startsWith('✖') ? A.red : message.startsWith('✔') ? A.green : A.bold;
+    console.log(`  ${clr(code, message, stdoutTTY)}`);
+}
+
+/** Passes on what another run of this CLI wrote to its stderr, already formatted there. */
+export function relayStderr(text: string): void { console.error(text); }
+
 /** Always-visible final result line — bold green, bypasses quiet mode. */
 export function logResult(message: string): void {
     console.log(`\n${clr(A.bold + A.green, `  ${message}`, stdoutTTY)}\n`);

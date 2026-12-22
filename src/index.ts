@@ -3,6 +3,7 @@
 
 import { findWeasyprint } from './bootstrap';
 import { standaloneCommand } from './commands';
+import { runBatch } from './batch';
 import { discoveredFrontmatterDefaults, type FrontmatterDefaults } from './projectconfig';
 import * as fs                      from 'fs';
 import frontMatter                  from 'front-matter';
@@ -612,7 +613,7 @@ async function reportLint(o: {
  */
 export async function main(opts: { inWatch?: boolean; argv?: string[]; now?: Date } = {}): Promise<ExportResult> {
     const now = opts.now ?? new Date();
-    const { inputFile, stylesheetPath: cliStylesheet, theme: cliTheme, mode: cliMode, output: cliOutput, dpi: cliDpi, pdfVariant: cliPdfVariant, infographicIcons: cliInfographicIcons, quiet, open, noBump, release, noRevisionBump, setup, checkSetup, json, watch, dryRun, clearCache: clearCacheFlag, strict, inspect, previewCover, remoteImages, releaseNote, themePaths, lint, lintSkip, diff } = parseArgs(opts.argv);
+    const { inputFile, batch, stylesheetPath: cliStylesheet, theme: cliTheme, mode: cliMode, output: cliOutput, dpi: cliDpi, pdfVariant: cliPdfVariant, infographicIcons: cliInfographicIcons, quiet, open, noBump, release, noRevisionBump, setup, checkSetup, json, watch, dryRun, clearCache: clearCacheFlag, strict, inspect, previewCover, remoteImages, releaseNote, themePaths, lint, lintSkip, diff } = parseArgs(opts.argv);
     setQuiet(quiet);
     // Per run, so a --watch loop judges each export on its own rather than
     // failing every export after the first one that warned.
@@ -630,6 +631,13 @@ export async function main(opts: { inWatch?: boolean; argv?: string[]; now?: Dat
     // `--setup`, `--check-setup` and `--clear-cache` read no document — see commands.ts.
     const command = standaloneCommand({ setup, checkSetup, json, clearCache: clearCacheFlag });
     if (command) { await command(); return NOTHING_EXPORTED; }
+
+    // Several documents, or a folder: each is exported by a run of its own that
+    // comes back through here with one document (see batch.ts).
+    if (batch) {
+        await runBatch(batch, { strict, verb: lint || dryRun ? 'checked' : 'exported' });
+        return NOTHING_EXPORTED;
+    }
 
     // `--preview-cover` builds the cover from the editor's unsaved text, which
     // arrives on stdin, and prints it as JSON. It opens no source handle and

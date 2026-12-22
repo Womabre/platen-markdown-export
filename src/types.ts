@@ -1,6 +1,7 @@
 // ── Shared types ──────────────────────────────────────────────────────────────
 
 import type { LintRule } from './lint';
+import type { Batch } from './batch';
 
 export interface FontConfig {
     name: string;
@@ -353,7 +354,13 @@ export interface CoverPage {
 }
 
 export interface ParsedArgs {
+    /** The document to export; empty for a batch, and for a flag that reads none. */
     inputFile: string;
+    /**
+     * Several documents, or a folder of them (see batch.ts). Null for the
+     * ordinary single document, where `inputFile` names it.
+     */
+    batch: Batch | null;
     stylesheetPath: string | null;
     theme: string | null;
     mode: string | null;

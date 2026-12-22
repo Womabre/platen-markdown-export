@@ -34,6 +34,15 @@ In `main()`:
 
 It returns a thunk and does not run it, because `main()` must not `await` before it reads the source document: the mid-export-edit tests in `main.test.ts` write the file right after calling `main()` and depend on that read having already happened.
 
+## Batch input (`batch.ts`)
+
+Several inputs, or a folder, make `parseArgs` return a `batch` in place of an `inputFile`, and `main()` hands it to `runBatch`.
+
+- **A process per document.** An export keeps state in module variables: the active theme and its style overrides, the warning count `--strict` judges, the CSS import map. Two exports overlapping in one process would take each other's theme. So `runBatch` spawns `dist/index.js` once per document, with the run's own flags (`flagsOnly` in `cli.ts` rebuilds them from the tokens) and `-i <document>`. A new flag needs nothing here, unless it means something for a single document only; then it joins the list given to `assertBatchable`.
+- **Bounded, with one render budget.** The pool is `CONFIG.concurrency` wide, and each run gets its share of that number as `EXPORT_PDF_CONCURRENCY`, so the documented ceiling holds for the whole batch.
+- **Result lines are read back.** `resultsOf` and `outputsOf` parse the `✔ name — size` line an export prints. Change its shape and `src/tests/batch.test.ts` fails on the collision check.
+- **Exit code**: `worstExitCode`. Exit 6 ranks below every other failure, because that document was written.
+
 ## Export plan (`plan.ts`)
 
 The decision half of `main()`, with no I/O: theme-name precedence (`--theme`, then `Theme`, then `EXPORT_THEME`, then default), stylesheet choice and its summary label, mode resolution, DPI and the output paths.

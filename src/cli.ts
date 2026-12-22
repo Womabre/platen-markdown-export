@@ -13,15 +13,24 @@ import { PREVIEW_FORMATS, runPreviewKit, type PreviewFormat } from './preview-ki
 import { PDF_VARIANTS, INFOGRAPHIC_ICON_PROVIDERS, type InfographicIconProvider } from './config';
 import { LINT_RULES, parseLintSkip, type LintRule } from './lint';
 import { scaffoldTheme } from './theme-scaffold';
+import { assertBatchable, isBatch, splitInputs, type Batch } from './batch';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { version } = require('../package.json') as { version: string };
 
 const HELP = `
-Usage: platen-markdown-export [options] [stylesheet.css] <file.md|file.html>
+Usage: platen-markdown-export [options] [stylesheet.css] <file.md|file.html|folder>...
+
+Several files export in one run, and a folder stands for every .md file in it,
+subfolders included, whose frontmatter declares a Mode (hidden folders and
+node_modules are skipped). Each document gets the same flags and a result line of
+its own; one that fails does not stop the others, and the exit code is the worst
+of the runs. --output, --watch, --open, --diff, --inspect, --preview-cover and
+--json take a single document.
 
 Options:
-  -i, --input <file>       Input .md or .html file (overrides positional)
+  -i, --input <file>       Input .md or .html file, or a folder (overrides
+                           positional). Repeatable
   -s, --stylesheet <file>  CSS stylesheet to inline (default: the active theme's
                            stylesheet; pass "none" to export without a stylesheet)
   -o, --output <file>      Output PDF path (default: derived from input + revision)
@@ -213,6 +222,16 @@ function tokenize(argv: string[]): ArgToken[] {
         tokens.push(eq ? { flag: eq[1], value: eq[2] } : { flag: arg, value: null });
     }
     return tokens;
+}
+
+/** Options that name what is exported rather than how: a batch gives each document its own. */
+const INPUT_FLAGS = ['-i', '--input', '-s', '--stylesheet'];
+
+/** argv again from its tokens, without the inputs and the stylesheet. */
+function flagsOnly(tokens: ArgToken[]): string[] {
+    return tokens
+        .filter(t => t.flag.startsWith('-') && !INPUT_FLAGS.includes(t.flag))
+        .flatMap(t => t.value === null ? [t.flag] : [t.flag, t.value]);
 }
 
 /** The value given to `flag`, in either form, or null. Flag order does not matter. */
@@ -465,7 +484,7 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
     handleImmediateFlags(argv);
 
     const positional: string[] = [];
-    let input:      string | null = null;
+    const named:    string[] = [];      // every --input
     let stylesheet: string | null = null;
     let theme:      string | null = null;
     let output:     string | null = null;
@@ -517,7 +536,7 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
 
     for (const { flag, value } of tokens) {
         switch (flag) {
-            case '-i': case '--input':      input      = required(flag, value); break;
+            case '-i': case '--input':      named.push(required(flag, value)); break;
             case '-s': case '--stylesheet': stylesheet = required(flag, value); break;
             case '-o': case '--output':     output     = required(flag, value); break;
             case '--theme':                 theme      = required(flag, value); break;
@@ -580,11 +599,11 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
         throw new ExitError(
             `Error: ${actions.join(' and ')} are separate actions; run them one at a time.\n`, 2);
 
-    if (actions.length && (positional.length || input))
+    if (actions.length && (positional.length || named.length))
         throw new ExitError(`Error: option "${actions[0]}" takes no input file\n`, 2);
 
     if (actions.length) {
-        return { inputFile: '', stylesheetPath: null, theme, mode: null, output: null,
+        return { inputFile: '', batch: null, stylesheetPath: null, theme, mode: null, output: null,
                  dpi: null, quiet, open: false, noBump: false, release: false,
                  noRevisionBump: false, setup, checkSetup, json, watch: false, dryRun: false,
                  clearCache: clearCacheFlag, strict: false, inspect: false,
@@ -593,12 +612,24 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
                  lint: false, lintSkip: [], diff: null };
     }
 
-    // Positional fallback: [stylesheet] <input>
-    input      = input      ?? positional[positional.length - 1] ?? null;
-    stylesheet = stylesheet ?? (positional.length >= 2 ? positional[0] : null);
+    // Positional fallback: [stylesheet] <input>...
+    const split = splitInputs(positional, named);
+    stylesheet = stylesheet ?? split.stylesheet;
 
-    if (!input)
+    if (!split.inputs.length)
         throw new ExitError(`Error: no input file specified.\n\n${HELP}`, 2);
+
+    let batch: Batch | null = null;
+    if (isBatch(split.inputs)) {
+        // One output name, one viewer, one loop, one comparison, one answer on
+        // stdout: each of these means something for a single document only.
+        assertBatchable(split.inputs, [
+            output !== null && '--output', watch && '--watch', open && '--open', diff !== null && '--diff',
+            inspect && '--inspect', previewCover && '--preview-cover', json && '--json',
+        ].filter((f): f is string => Boolean(f)));
+        batch = { inputs: split.inputs, argv: [...(stylesheet ? ['-s', stylesheet] : []), ...flagsOnly(tokens)] };
+    }
+    const input = batch ? '' : split.inputs[0];
 
     if (mode) {
         const { modes, unknown } = parseModes(mode);
@@ -674,7 +705,7 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
         throw new ExitError(
             `Error: --infographic-icons must be one of: ${INFOGRAPHIC_ICON_PROVIDERS.join(', ')}; got "${infographicIconsRaw}"\n`, 2);
 
-    return { inputFile: input, stylesheetPath: stylesheet ?? null, theme, mode, output,
+    return { inputFile: input, batch, stylesheetPath: stylesheet ?? null, theme, mode, output,
              dpi, quiet, open, noBump, release, noRevisionBump, setup: false, checkSetup: false, json, watch,
              dryRun, clearCache: false, strict, inspect, previewCover, remoteImages: !noRemoteImages,
              releaseNote, themePaths,
