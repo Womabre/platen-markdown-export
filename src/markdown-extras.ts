@@ -2,6 +2,8 @@ import type MarkdownIt from 'markdown-it';
 import container from 'markdown-it-container';
 import { log } from './logger';
 import { documentLabels } from './labels';
+import { attrOf } from './attributes';
+import { captionTag } from './numbered-refs';
 
 // ── Frontmatter variables ─────────────────────────────────────────────────────
 
@@ -170,27 +172,34 @@ export function wrapCodeLines(html: string, highlightLines: Set<number>): string
  *
  * Each caption gets a stable `id` (`table-1`, `figure-1`, …) so the optional
  * List of Tables / List of Figures indexes can link to it and resolve its page
- * number via `target-counter`.
+ * number via `target-counter`. An id the author gave it (`Figure: Pump {#fig-pump}`)
+ * is used instead, which is what a numbered reference points at (numbered-refs.ts).
+ * A caption line that carries attributes but no id is not a caption, as before.
  */
 export function applyCaptions(html: string, lang = 'en'): string {
     const labels = documentLabels(lang);
+    const authorIds = new Set([...html.matchAll(/<p(\s[^>]*)>(?:Table|Figure):/g)]
+        .map(m => attrOf(`<p${m[1]}>`, 'id'))
+        .filter((id): id is string => id !== null));
     let tableN  = 0;
     let figureN = 0;
 
     html = html.replace(
-        /(<\/table>\s*)<p>Table:\s*([\s\S]*?)<\/p>/g,
-        (_match, prefix: string, caption: string) => {
+        /(<\/table>\s*)<p(\s[^>]*)?>Table:\s*([\s\S]*?)<\/p>/g,
+        (match, prefix: string, attrs: string | undefined, caption: string) => {
+            if (attrs && attrOf(`<p${attrs}>`, 'id') === null) return match;
             tableN++;
-            return `${prefix}<p class="caption caption-table" id="table-${tableN}">`
+            return `${prefix}${captionTag('table', tableN, attrs ?? '', authorIds)}`
                  + `<span class="caption-label">${labels.table} ${tableN}.</span> ${caption.trim()}</p>`;
         },
     );
 
     html = html.replace(
-        /(<p>\s*<img[^>]*>\s*<\/p>\s*|<div class="diagram-figure[^"]*">\s*<img[^>]*>\s*<\/div>\s*)<p>Figure:\s*([\s\S]*?)<\/p>/g,
-        (_match, prefix: string, caption: string) => {
+        /(<p>\s*<img[^>]*>\s*<\/p>\s*|<div class="diagram-figure[^"]*">\s*<img[^>]*>\s*<\/div>\s*)<p(\s[^>]*)?>Figure:\s*([\s\S]*?)<\/p>/g,
+        (match, prefix: string, attrs: string | undefined, caption: string) => {
+            if (attrs && attrOf(`<p${attrs}>`, 'id') === null) return match;
             figureN++;
-            return `${prefix}<p class="caption caption-figure" id="figure-${figureN}">`
+            return `${prefix}${captionTag('figure', figureN, attrs ?? '', authorIds)}`
                  + `<span class="caption-label">${labels.figure} ${figureN}.</span> ${caption.trim()}</p>`;
         },
     );

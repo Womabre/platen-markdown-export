@@ -130,7 +130,9 @@ export function stripMarkdownToc(body: string): string {
 
         const block = lines.slice(blockStart, j);
         const linkLines = block.filter(l => /\[.*?\]\(/.test(l));
-        const allHashAnchors = linkLines.length >= 2 && linkLines.every(l => /\[.*?\]\(#/.test(l));
+        const allHashAnchors = linkLines.length >= 2 && linkLines.every(l => /\[.*?\]\(#/.test(l))
+            // Numbered references (`[](#fig-a){.ref}`) are content, not a TOC.
+            && !linkLines.some(l => /\]\([^)]*\)\{[^}]*\.ref(?![\w-])/.test(l));
         if (!allHashAnchors) continue;
 
         // Also remove an optional preceding heading (skip back over blank lines)

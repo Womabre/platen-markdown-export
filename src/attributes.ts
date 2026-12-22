@@ -81,6 +81,11 @@ export function hasAttr(tag: string, name: string): boolean {
     return new RegExp(`\\s${name}(?=[\\s=/>])`, 'i').test(bare);
 }
 
+/** Whether `tag` carries the class `name`, matched whole: `ref` is not in `page-ref`. */
+export function hasClass(tag: string, name: string): boolean {
+    return (attrOf(tag, 'class') ?? '').split(/\s+/).includes(name);
+}
+
 /**
  * Replaces `name`'s value in `tag`, normalising to a double-quoted attribute.
  *

@@ -86,7 +86,7 @@ function classesOf(tag: string): string[] {
 
 const NAMED_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 
-function decodeEntities(text: string): string {
+export function decodeEntities(text: string): string {
     return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (all: string, body: string) => {
         if (body[0] === '#') {
             const code = body[1].toLowerCase() === 'x' ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
@@ -101,7 +101,7 @@ function textOf(html: string): string {
     return decodeEntities(html.replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
 }
 
-function decodeFragment(fragment: string): string {
+export function decodeFragment(fragment: string): string {
     try {
         return decodeURIComponent(fragment);
     } catch {

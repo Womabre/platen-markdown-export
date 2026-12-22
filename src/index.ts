@@ -36,6 +36,7 @@ import { documentLabels }           from './labels';
 import { FRONT_BLOCKS_CSS, hasFrontBlocks } from './front-blocks';
 import { lintRenderedHtml, type LintRule } from './lint';
 import { REDLINE_CSS } from './redline';
+import { findRefProblems, resolveNumberedRefs } from './numbered-refs';
 import { CODE_TITLE_CSS, hasCodeTitles } from './code-titles';
 import { buildRedline, hasRedline, redlineOutputPath, type Redline } from './redline-run';
 import { prepareReleaseTag, commitAndTag, type ReleaseTag } from './release-tag';
@@ -121,6 +122,8 @@ export async function renderDiagramsAndImages(
     // Mermaid diagram is still an unrendered code fence at that point, not yet
     // the <img> its "Figure: ..." caption needs to attach to.
     htmlContent = applyCaptions(htmlContent, opts.lang);
+    // Reported here, once, and filled in per output, after the headings are numbered.
+    for (const { message } of findRefProblems(htmlContent)) log(`WARNING: ${message}`);
     htmlContent = markDenseTables(htmlContent);
 
     // Replace emoji with Twemoji <img>s before inlining so they're embedded as
@@ -219,6 +222,7 @@ export async function buildHtmlPipeline(
         log('Numbering headings...');
         htmlContent = numberHeadings(htmlContent);
     }
+    htmlContent = resolveNumberedRefs(htmlContent);
 
     log('Injecting logo elements...');
     htmlContent = await injectLogoElements(htmlContent, footerLogo, deps);
@@ -325,6 +329,7 @@ export async function buildHtmlExportPipeline(
         log('Numbering headings...');
         htmlContent = numberHeadings(htmlContent);
     }
+    htmlContent = resolveNumberedRefs(htmlContent);
 
     // Watermark and running headers are paged-media concepts with no meaning in
     // a continuously-scrolling HTML page, so only the classification carries over.
@@ -605,7 +610,9 @@ async function reportLint(o: {
     // The table of contents as the export will leave it, not as it was typed:
     // an export rebuilds the list from the headings, so an entry that went
     // stale when a heading was renamed is not a broken link in any output.
-    const html = rebuildToc(injectTocWrapper(rendered), o.fm.tocDepth);
+    const html = rebuildToc(injectTocWrapper(resolveNumberedRefs(rendered)), o.fm.tocDepth);
+    // A reference to an anchor that does not exist is the `broken-anchor` rule's.
+    for (const { kind, message } of findRefProblems(rendered)) if (kind !== 'missing') log(`WARNING: ${message}`);
 
     const findings = [...reviewLintFindings(o.fm.reviewDate, o.now, o.skip), ...lintRenderedHtml(html, o.skip)];
     for (const f of findings) log(`WARNING: lint(${f.rule}): ${f.message}`);

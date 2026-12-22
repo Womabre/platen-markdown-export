@@ -650,6 +650,9 @@ function matchAtom(text: string, pos: number): string | null {
             const after = closingBracket(text, end, text[end], text[end] === '(' ? ')' : ']');
             if (after >= 0) end = after + 1;
         }
+        // `{.ref}`, `{.page-ref}`, `{style=…}` right after a link or image belong
+        // to it: a mark put between the two would leave the braces as text.
+        if (end > close + 1) end += /^\{[^{}\n]*\}/.exec(text.slice(end))?.[0].length ?? 0;
         return text.slice(pos, end);
     }
     if (ch === '$' && text[pos + 1] !== '$') return inlineMath(text, pos);

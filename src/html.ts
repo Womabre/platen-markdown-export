@@ -6,6 +6,7 @@ import { literal } from './strings';
 import { searchMetaTags, type SearchMetadata } from './metadata';
 import { readableTextOn } from './color';
 import type { Classification } from './types';
+import { attrOf, findTags, hasClass } from './attributes';
 import { APPROVALS_OPEN, APPROVALS_CLOSE, REGISTER_OPEN, REGISTER_CLOSE } from './front-blocks';
 
 // ── HTML template loader ──────────────────────────────────────────────────────
@@ -139,7 +140,10 @@ export function injectTocWrapper(htmlContent: string): string {
     const ulContent  = htmlContent.slice(outerUl.start, outerUl.end);
     const allAnchors = [...ulContent.matchAll(/<a\s+href="([^"]+)"/g)];
 
-    if (allAnchors.length === 0 || !allAnchors.every(m => m[1].startsWith('#'))) {
+    // A list of numbered references is content: a TOC entry never carries the class.
+    const listsRefs = findTags(ulContent, 'a').some(tag => hasClass(tag, 'ref'));
+
+    if (allAnchors.length === 0 || listsRefs || !allAnchors.every(m => m[1].startsWith('#'))) {
         // Only a problem when the document said it has a TOC. Without a Contents
         // heading this is just the document's first bullet list, and a document
         // with no TOC at all used to warn — failing --strict — for having one.
@@ -321,16 +325,12 @@ export function buildCaptionIndex(
     kind: 'table' | 'figure',
     heading: string,
 ): string {
-    const entryRe = new RegExp(
-        `<p class="caption caption-${kind}" id="(${kind}-\\d+)">([\\s\\S]*?)<\\/p>`,
-        'g',
-    );
-
     const items: string[] = [];
-    let m: RegExpExecArray | null;
-    while ((m = entryRe.exec(htmlContent)) !== null) {
-        const text = m[2].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
-        items.push(`<li><a href="#${m[1]}">${text}</a></li>`);
+    for (const [, attrs, inner] of htmlContent.matchAll(/<p(\s[^>]*)>([\s\S]*?)<\/p>/g)) {
+        const tag = `<p${attrs}>`;
+        if (!hasClass(tag, `caption-${kind}`)) continue;
+        const text = inner.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+        items.push(`<li><a href="#${attrOf(tag, 'id')}">${text}</a></li>`);
     }
 
     if (items.length === 0) return '';
