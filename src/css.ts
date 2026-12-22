@@ -243,12 +243,19 @@ export function loadCssTemplate(filePath: string, tokens: Record<string, string>
 /**
  * Escapes a value for use inside a double-quoted CSS string literal, so titles
  * like `Implementing "Smart" Workflows` don't break the running header rules.
+ *
+ * `<` is escaped too, as CSS's own `\3c `. The string lives in a `<style>`
+ * element, and the HTML parser ends that element at the first `</style`
+ * whatever CSS quoting says: a `Title` of `</style><script>` left the block and
+ * became markup in the page WeasyPrint renders. Control characters become a
+ * space, since none has a place in a margin box.
  */
 export function cssString(value: string): string {
     return value
         .replace(/\\/g, '\\\\')
         .replace(/"/g, '\\"')
-        .replace(/[\r\n]+/g, ' ');
+        .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+        .replace(/</g, '\\3c ');
 }
 
 /** The `@page margin` used when a document sets none — matches WeasyPrint's own default. */

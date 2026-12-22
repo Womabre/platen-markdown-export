@@ -5,7 +5,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { setActiveTheme } from '../theme';
 import { loadCssTemplate, resolvePaperSize, verticalMarginMm, horizontalMarginMm,
-         contentBoxMm, buildPageMetricsCss, pageSizeCss, buildPageCss } from '../css';
+         contentBoxMm, buildPageMetricsCss, pageSizeCss, buildPageCss, cssString } from '../css';
 import { inlineLocalStylesheet, stripPrintIncompatibleCss } from '../stylesheets';
 
 // See theme.test.ts for why this fixture exists instead of loading a real
@@ -465,5 +465,26 @@ describe('contentBoxMm', () => {
     it('never returns a degenerate box, however absurd the margins', () => {
         const box = contentBoxMm('A5', '200mm', 'portrait');
         assert.ok(box.widthMm >= 20 && box.heightMm >= 20);
+    });
+});
+
+describe('cssString keeps a value inside its style block', () => {
+    // A `content:` string sits in a <style> element, and the HTML parser ends
+    // that element at the first `</style` whatever CSS quoting says. A Title of
+    // `</style><script>` therefore left the block and became markup.
+    it('escapes < so no value can close the style element', () => {
+        const out = cssString('a</style><script>alert(1)</script>');
+        assert.ok(!out.includes('<'), out);
+        assert.ok(!/<\/style/i.test(`<style>x::before{content:"${out}"}</style>`.slice(7, -8)));
+    });
+
+    it('still reads as the same text to CSS', () => {
+        // `\3c ` is the CSS escape for `<`; the trailing space ends the escape.
+        assert.equal(cssString('a<b'), 'a\\3c b');
+        assert.equal(cssString('Implementing "Smart" Workflows'), 'Implementing \\"Smart\\" Workflows');
+    });
+
+    it('drops control characters, which have no place in a margin box', () => {
+        assert.equal(cssString('a\u0000b\u001fc'), 'a b c');
     });
 });
