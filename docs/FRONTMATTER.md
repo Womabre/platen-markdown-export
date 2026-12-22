@@ -24,9 +24,11 @@ in the package.
 ```yaml
 ---
 Title: My Document — Subtitle         # text after " — " (or ": ") becomes a cover subtitle
+Subject: How to service the pump     # the PDF's Subject and the HTML description
+Keywords: [pumps, maintenance]       # a list or "pumps, maintenance"
 Header: Custom running header        # default: Title
 Footer:                              # default: "page N of M"
-Lang: en                             # en, nl, de, fr, es (glossary, caption and page-ref labels)
+Lang: en                             # en, nl, de, fr, es (glossary, caption, appendix and page-ref labels)
 Mode: pdf                            # pdf, html, debug — comma-separated allowed
 Export On Save: false                # VS Code only: keep this document out of export-on-save
 Status: Work In Progress             # see "Revision workflow" below
@@ -86,6 +88,7 @@ Copy Buttons: false                  # the one control that defaults ON: Copy bu
                                      # code block in the HTML export; false = only ```lang copy
 Trademark Symbols: true              # (c)/(r)/(tm) -> ©/®/™; off (default) keeps them literal
 Watermark: DRAFT                     # diagonal stamp; `true` reuses Status
+Uncontrolled Copy: true              # margin line on every PDF page with the export date; or your own phrase
 Classification: Internal             # Public | Internal | Confidential
 TOC Depth: 3                         # deepest heading level listed in the TOC
 Page Size: A4                        # A3 | A4 | A5 | Letter | Legal | Tabloid, or "210mm 297mm"
@@ -93,9 +96,12 @@ Margins: 20mm                        # 1–4 CSS lengths, like the CSS margin sh
 Orientation: portrait                # portrait | landscape — the whole document
 PDF Variant: pdf/a-2b                # tags the PDF as a conformance level (PDF/A, PDF/UA, PDF/X)
                                       # instead of an ordinary PDF — full list: --help
+Attach Source: true                  # embeds this Markdown file in the PDF
+PDF Forms: true                      # checkboxes and open sign-off cells can be filled in
 Document Register: true              # table of the documents included whole, after the TOC
 Approvals:                           # sign-off table before the TOC, or where [!approvals] stands
     - { Role: Approved, Name: J. Jansen, Date: 2026-12-03 }
+Review Date: 2027-03-01              # past this day the export warns and --lint reports review-overdue
 Variables File: customer.yaml        # {{Name}} values from a JSON or YAML file beside the document
 Variables:                           # {{Name}} substitutions applied to the body
     Customer: Acme Manufacturing
@@ -120,7 +126,7 @@ Seven optional switches, all off unless set. Each theme's `sample *.md` enables 
 
 | Key                  | Effect                                                                                                                                                                                            |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Numbered Headings`  | Prefixes `##`–`######` with a hierarchical number (`##` = 1, `###` = 1.1). `#` is never numbered — it is the title. Applied before the TOC is rebuilt, so body and TOC numbering can never diverge. |
+| `Numbered Headings`  | Prefixes `##`–`######` with a hierarchical number (`##` = 1, `###` = 1.1). `#` is never numbered — it is the title. Applied before the TOC is rebuilt, so body and TOC numbering can never diverge. A heading marked `{.appendix}` is lettered instead ("Appendix A."), and its sub-headings follow it (`A.1`). The letter does not need this key; the sub-heading numbers do. |
 | `Running Header`     | Replaces the static `Header:` string in the top-left margin with the title of the section currently being read.                                                                                    |
 | `List of Tables`     | Emits a "List of Tables" index after the TOC, with live page numbers. Built from `Table:` captions; emits nothing if the document has none.                                                        |
 | `List of Figures`    | As above, for `Figure:` captions. Tables and figures are numbered independently.                                                                                                                   |
@@ -128,20 +134,27 @@ Seven optional switches, all off unless set. Each theme's `sample *.md` enables 
 | `Copy Buttons`       | **On by default.** Gives every code block a Copy button in the HTML export; it shows on hover and copies the code without line numbers. `false` keeps buttons only on blocks fenced with a `copy` flag (` ```powershell copy `); a `nocopy` flag opts one block out either way. HTML only — the PDF never carries a button. |
 | `Trademark Symbols`  | Converts `(c)`, `(r)`, `(tm)` to ©/®/™. Off by default, so a literal parenthetical like `(R)` (e.g. a revision marker) isn't silently swapped for the registered-trademark glyph. Smart quotes and dash/ellipsis typography from `typographer` are unaffected either way. |
 | `Watermark`          | Stamps a faint diagonal label across every page. A string is used verbatim; `true` reuses the document's `Status`. Suppressed entirely once `Status` is `Released` / `Vrijgegeven` — a signed-off document is never stamped. PDF only.  |
+| `Uncontrolled Copy`  | Prints a line up the **right** margin of every page with the export date: `true` for the standard phrase of `Lang`, or a phrase of your own. Not on the cover. PDF only.                            |
 | `Classification`     | Prints a sensitivity label in the **top-right** margin — a Phosphor duotone shield (colour fill, black outline) plus the word: `Public` green, `Internal` amber, `Confidential` orange.            |
 | `TOC Depth`          | Deepest heading level listed in the table of contents (`3` = down to `###`). Deeper headings still render and are still numbered; they just leave the contents page.                              |
 | `Page Size`          | `A3`/`A4`/`A5`/`Letter`/`Legal`/`Tabloid`, or a literal `W H` pair. Defaults to A4.                                                                                                               |
 | `Margins`            | `@page` margin as 1–4 CSS lengths (`20mm`, `25mm 15mm`, …). Defaults to `2cm`. Together with `Page Size` this also caps diagram height so a tall chart is scaled to the sheet rather than clipped. |
 | `Orientation`        | `portrait` (default) or `landscape` for every page. Individual pages override it with the `::: landscape` / `::: portrait` containers. The cover follows it too. |
 | `PDF Variant`        | Tags the PDF as a conformance level — PDF/A (archival), PDF/UA (accessible), or PDF/X (print production) — instead of an ordinary PDF, e.g. `pdf/a-2b`. Full list: `--help`. Same key WeasyPrint's own `--pdf-variant` accepts; precedence is `--pdf-variant` → `PDF Variant` → `EXPORT_PDF_VARIANT`. |
+| `Attach Source`      | Embeds the document's own Markdown file in the PDF, under its own name. `true` or `false`; it takes no file name. Not possible in PDF/A-1, PDF/A-2, PDF/A-4u and PDF/X, where it is a warning and the PDF has no attachment. PDF only. See the README, Document control. |
+| `PDF Forms`          | Makes task-list checkboxes and the empty name, date and signature cells of the `Approvals` table fillable in the PDF. `true` or `false`. Not possible in PDF/A and PDF/X, where it is a warning and the PDF is static. PDF only. See the README, Document control. |
 | `Variables`          | A mapping substituted into the body as `{{Name}}`. See below.                                                                                                                                     |
 | `Approvals`          | Sign-off rows (`Role`, `Name`, `Date`), rendered as a table with an empty signature column. On a released document a row with no name or date is a warning. See the README, Document control.          |
+| `Review Date`        | The day (`YYYY-MM-DD`) the document must be reviewed again. Once past, the export warns (`--strict` exits 6) and `--lint` reports `review-overdue`. A value that is not a date warns. See the README, Document control. |
 | `Document Register`  | Emits a register after the TOC: one row per document included whole, with its title, revision, status and date.                                                                                    |
 | `Variables File`     | A JSON or YAML file of `{{Name}}` values, relative to the document. The document's own `Variables` win. See below.                                                                                 |
+| `Subject`            | One line saying what the document is about: the PDF's Subject, and `<meta name="description">` in the HTML export.                                                                                  |
+| `Keywords`           | Search words, as a list or a comma-separated string: the PDF's Keywords, and `<meta name="keywords">` in the HTML export.                                                                           |
 
 Two related print features need no frontmatter switch:
 
 - **Cross-references with page numbers** — add `{.page-ref}` to any internal link and the resolved page number is appended at export time: `See [the sizing table](#sizing){.page-ref}` → "See the sizing table (page 12)". The word follows `Lang`: `nl` gives "(blz. 12)", `de` "(S. 12)", `fr` "(p. 12)", `es` "(pág. 12)".
+- **Numbered references** — add `{.ref}` to a link to a caption or a heading and it renders the target's own label: `See [](#fig-pump){.ref}` → "See Figure 3". Give the caption its id on the caption line: `Figure: Pump layout {#fig-pump}`. The word follows `Lang`. Combines with `{.page-ref}`.
 - **Frontmatter variables** — `{{Name}}` anywhere in the body is replaced from the `Variables:` mapping before parsing, so one template can serve many customers. Unknown placeholders are left verbatim and warned about (never silently blanked). Occurrences inside code fences and inline code are left alone, so documentation about the feature stays literal.
 - **`Variables File`** — the same values, read from a file: `Variables File: customer.yaml` loads a mapping of names to values from a `.json` file (JSON) or any other file (YAML), resolved against the document's own directory. Several documents can share one file, and the document's own `Variables` win name by name, so one value can be overridden without restating the rest. A missing file, or one that does not hold a mapping, is a warning: the placeholders then stay in the body and are reported, so `--strict` refuses the export. `--watch` follows the file.
 - **Page orientation** — `Orientation: landscape` turns the whole document (cover included) landscape. Either way, `::: landscape` and `::: portrait` containers force one sheet of that orientation, so a portrait document can hold a landscape table and a landscape document can hold a portrait page of prose.

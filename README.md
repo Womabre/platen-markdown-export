@@ -67,7 +67,7 @@ The repository is also an action. It builds the CLI from the ref you pin, instal
 ## Usage
 
 ```sh
-platen-markdown-export [options] [stylesheet.css] <file.md|file.html>
+platen-markdown-export [options] [stylesheet.css] <file.md|file.html|folder>...
 ```
 
 Examples:
@@ -78,13 +78,15 @@ platen-markdown-export --mode pdf --open document.md        # force PDF, open th
 platen-markdown-export --mode pdf,html document.md          # both outputs in one run
 platen-markdown-export -s style.css -o out.pdf document.md  # custom stylesheet + output path
 platen-markdown-export --theme acme document.md             # use the themes/acme brand package
+platen-markdown-export docs/design.md docs/test-plan.md     # two documents in one run
+platen-markdown-export --mode pdf docs                      # every document in a folder
 ```
 
 ### Options
 
 | Option                         | Description                                                                                                 |
 | ------------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| `-i, --input <file>`           | Input `.md` or `.html` file (overrides positional)                                                          |
+| `-i, --input <file>`           | Input `.md` or `.html` file, or a folder (overrides positional). Repeatable. See [Several documents at once](#several-documents-at-once) |
 | `-s, --stylesheet <file>`      | CSS stylesheet to inline (default: the active theme's stylesheet; pass `none` to export without one)        |
 | `-o, --output <file>`          | Output path (default: `<name>_Rev<revision>.pdf` next to the input)                                         |
 | `--theme <name\|dir>`          | Brand package to use (default: `default`); overrides the `Theme` frontmatter and `EXPORT_THEME`             |
@@ -108,6 +110,7 @@ platen-markdown-export --theme acme document.md             # use the themes/acm
 | `--init-theme <dir>`           | Create a new theme in `<dir>`: a working copy of the default theme with a sample document and a README. See [Themes](#themes) |
 | `--theme-path <dir>`           | Extra folder to search for themes, each holding one directory per theme. Repeatable; a value may itself be a `PATH`-style list. An external theme shadows a built-in one of the same name |
 | `--release-note <text>`        | Sets the `Remarks` of the revision being released — the current last `Revisions` row, describing the work being signed off. Only with `--release` |
+| `--tag`                        | With `--release`: commit the document as it was released, that file alone, and put an annotated tag `<name>-Rev<revision>` on the commit (spaces in the name become hyphens). Local only. See [Tagging a release in git](#tagging-a-release-in-git) |
 | `--inspect`                    | Print the document's resolved frontmatter as JSON and exit. Reads the document; renders nothing, writes nothing |
 | `--preview-cover`              | Print the document's cover for a live preview as JSON and exit. Reads the document's current text on **stdin**; the file path only locates its assets, project defaults and theme. Writes nothing. See [Live preview in your theme](#live-preview-in-your-theme) |
 | `--no-remote-images`           | With `--preview-cover`: fetch no remote image; each gets a neutral placeholder |
@@ -147,6 +150,32 @@ is usually how you work out what the warning meant.
 **Modes:** `pdf` exports a PDF, `html` exports a standalone self-contained HTML file (banner instead of cover page; `Cover Page: false` governs the PDF cover only, and the banner ignoring it is intended), `debug` is `pdf` but keeps the intermediate `_tmp-<pid>.html` for inspection.
 
 The HTML export adapts to the OS theme via `prefers-color-scheme: dark` — surfaces, code, tables, alerts and admonitions restyle for dark mode. The PDF is always light.
+
+#### Several documents at once
+
+Name more than one document, or a folder, and they export in one run:
+
+```sh
+platen-markdown-export docs/design.md docs/test-plan.md
+platen-markdown-export --strict --no-bump docs             # a whole folder, for CI
+```
+
+A folder stands for every `.md` file in it, subfolders included, whose own frontmatter declares a `Mode`. That is what tells a document from the README beside it, so it holds with `--mode` on the command line too. Hidden folders and `node_modules` are skipped, and links to folders are not followed. A file you name yourself is always run, and a document named twice is exported once.
+
+Every document is exported exactly as it would be on its own, with the flags you gave: its own theme, its own output beside it, its own date stamp, and with `--release` its own release. Each gets one result line as it finishes, and the run ends with a summary:
+
+```
+  ✔ docs/design.md: design_Rev3.pdf — 12 pages, 0.4 MB in 2.1 s
+  ✖ docs/broken.md: exit 3
+  ✔ docs/test-plan.md: test-plan_Rev1.pdf — 5 pages, 0.1 MB in 1.8 s
+  3 documents: 2 exported, 1 failed
+```
+
+A document that fails does not stop the others. Its warnings and errors are on stderr under its name; progress lines are not shown in a batch, so export a document by itself to see them. The exit code is the worst of the runs: a code that means a document was not written ranks above 6 (`--strict` refused a document that was written), and between those the highest number counts. A folder without a single document in it exits 3. When two documents write the same file (`spec_v1.md` and `spec_v2.md` both derive `spec_Rev1.pdf`), the run says which ones and exits 2.
+
+At most `EXPORT_PDF_CONCURRENCY` documents (default 4) run at a time, and they share that number as their render budget, so a batch never renders more diagrams and images at once than a single export may.
+
+`--lint` and `--dry-run` work on several documents as well. `--output`, `--watch`, `--open`, `--diff`, `--inspect`, `--preview-cover`, `--json` and `--tag` take a single document, and exit 2 with more than one input or a folder.
 
 ### Exit codes
 
@@ -439,9 +468,36 @@ Frontmatter has two commands beside the wizard's: **Platen Markdown Export: Fron
 
 Two more commands round out the editor side. **Platen Markdown Export: New Document (wizard)…** walks through title, author, theme, cover style, export mode and the optional document controls, then writes the file — the frontmatter itself comes from the CLI's own `--init --answers`, so there is one implementation of the scaffold and it is the one the exporter parses. **Platen Markdown Export: Add External Theme Folder…** registers a folder of themes (see [External themes](#external-themes)) after checking it actually contains some, and **Platen Markdown Export: Select Theme…** picks from every theme the CLI can see, built-in and external.
 
+### Tagging a release in git
+
+Add `--tag`, and the release can be found again:
+
+```sh
+platen-markdown-export --release --tag spec.md        # export, commit, tag spec-Rev3, move on to revision 4
+platen-markdown-export --diff spec-Rev3 spec.md       # later: what changed since that release
+```
+
+Once every output is written, the document is committed on its own and that commit gets an annotated tag, `<name>-Rev<revision>`, with the `--release-note` in both messages. git allows no spaces in a tag, so each run of whitespace in the document's name becomes one hyphen: `Functional design.md` at revision 2 is tagged `Functional-design-Rev2`. The file keeps its name. The tagged copy is word for word the text the outputs were made from. Then the release is cut as usual, so the document in your folder is already the next revision; that change is left for you to commit with your next edits. It also holds the release note's `Remarks`, which are written when the release is cut and so are not in the tagged copy.
+
+Only the document is committed. Other changes you had staged stay staged, the exported files are not added, and nothing is ever pushed. When the current commit already holds the released text, the tag goes on that commit and no new one is made. Your commit hooks and signing settings apply; if a hook puts anything else in the commit, the commit is taken back and nothing is tagged.
+
+Everything that would stop the tag is checked before the export, and exits 2 with nothing written:
+
+- the document is not in a git work tree, is ignored by git, or is a symbolic link,
+- the tag already exists, because the revision was released before or because another document's name gives the same tag (`Functional design.md` and `Functional-design.md` do),
+- a merge, rebase, cherry-pick, revert or bisect is in progress, or there are unresolved conflicts,
+- git does not know your name and email address,
+- there is nothing to release (`Status` is not `Released`, no `Revisions` row, no `Mode`), or `Revision` and the last `Revisions` row disagree,
+- the name still makes no valid tag once its spaces are hyphens: it starts with `-` or `.`, or holds `..` or one of `~ ^ : ? * [ \`,
+- `--tag` without `--release`, or with `--no-bump`, `--watch`, `--inspect` or more than one document.
+
+If something fails after the export (a hook refuses the commit, signing fails), the run exits 1, the outputs stay, and the release is not cut: fix it and run the same command again. The same goes for `--strict`: with `--tag`, a run it refuses (exit 6) makes no commit and no tag, and the document stays at the revision it was.
+
+`--dry-run` with `--release --tag` runs these checks and names the tag it would make.
+
 ## Linting a document
 
-`--lint` reads the document and reports structural mistakes a reviewer would otherwise find in the PDF:
+`--lint` reads the document and reports structural mistakes a reviewer would otherwise find in the PDF. It also reports a document whose `Review Date` has passed:
 
 ```sh
 node dist/index.js --lint report.md
@@ -456,6 +512,7 @@ node dist/index.js --lint --lint-skip missing-alt,empty-link report.md
 | `uncaptioned-table` | A table with no `Table:` caption, in a document that captions at least one other table. A document that captions none has chosen not to, and is left alone |
 | `broken-anchor` | A link to `#something` when nothing in the document has that id, after includes are resolved |
 | `empty-link` | A link with no target, or with nothing to click on |
+| `review-overdue` | A `Review Date` in the frontmatter that lies before today |
 
 Each finding is a warning that names its rule and quotes the text it is about. Lint resolves includes and renders the Markdown, so an unresolved `[!include]` or an unknown `{{placeholder}}` is reported on the way, but it draws no diagram, fetches nothing, needs no theme and writes nothing: the source document is left byte for byte as it was. Code samples are never linted. Tables the exporter builds itself (the abbreviation glossary, the sign-off table, the document register) are not asked for a caption. An `.html` input is linted as it stands. `--lint-skip` with a name that is not a rule exits 2 and lists the rules.
 
@@ -474,9 +531,47 @@ Approvals:
 
 The export renders them as a table with a fourth, empty column to sign in. It stands in front of the table of contents, or in front of the content when the document has none; a line that says only `[!approvals]` puts it there instead. A row with no name or no date is an open signature. That is normal while a document is in work, so nothing is said about it, but on a `Released` / `Vrijgegeven` document each open row is a warning, and `--strict` then refuses the export. `--inspect` reports the rows as `approvals` and the number still open as `approvalsOpen`. The heading and column headers follow `Lang`.
 
-**Document register.** A binder is a document that mostly includes other documents. `Document Register: true` adds a table directly after its table of contents with one row per document included whole: its title, revision, status and date, each read from that document's own frontmatter at export time. The revision follows the same rule as everywhere else (`Document Info.Revision`, then the newest `Revisions` row); the date is that of the newest revision when the document keeps a history. A document with no `Title` is listed by its first heading. Excerpts (`#L…`), files quoted as code and data files are not documents and are not listed, and neither is a document that an included document includes: it is part of that document.
+**Document register.** A binder is a document that mostly includes other documents. `Document Register: true` adds a table directly after its table of contents with one row per document included whole: its title, revision, status and date, each read from that document's own frontmatter at export time. The revision follows the same rule as everywhere else (`Document Info.Revision`, then the newest `Revisions` row); the date is that of the newest revision when the document keeps a history. A document with no `Title` is listed by its first heading. Excerpts (`#L…`, `#region=…`), files quoted as code and data files are not documents and are not listed, and neither is a document that an included document includes: it is part of that document.
 
 Both blocks appear in the PDF and the HTML export. The VS Code live preview does not show them.
+
+**Fill in and sign off in the PDF.** `PDF Forms: true` makes the PDF a form. Every task-list checkbox can be ticked, one written as `[x]` starts ticked, and the empty name, date and signature cells of the sign-off table are text fields. A cell that has a value in `Approvals` stays text. The signature field takes a typed name; it is not a digital signature, and nothing locks the document after it is filled in. PDF only: the HTML export and the live preview show the same checkboxes as before.
+
+A PDF conformance level (`PDF Variant`) may not allow it. An ordinary PDF and PDF/UA can be a form. In PDF/A and PDF/X the fields WeasyPrint makes are not valid, so there the export raises a warning and writes the static checkboxes and the empty table. The same goes for a WeasyPrint without `--pdf-forms`.
+
+**Review date.** `Review Date` in the frontmatter is the day the document has to be looked at again, written `YYYY-MM-DD`:
+
+```yaml
+Review Date: 2027-03-01
+```
+
+Once that day has passed, the export warns that the document is overdue for review, so `--strict` refuses it, and `--lint` reports a `review-overdue` finding. On the day itself it is still in time; "today" is the date on the machine that exports. A future date, or none, says nothing. A value that is not a real date (`01-03-2027`, `2027-02-30`, `next spring`) is a warning and is ignored. `--inspect` reports `reviewDate` and `reviewOverdue`. The date is not printed in the document; put it in `Document Info` as well if readers should see it.
+
+**Uncontrolled copy.** A printed page cannot update itself. `Uncontrolled Copy: true` prints a line up the right margin of every page of the PDF that says so and gives the day it was exported:
+
+```yaml
+Uncontrolled Copy: true          # "Uncontrolled copy - exported 2026-12-22"
+Uncontrolled Copy: Printed copies are not maintained
+```
+
+The standard phrase and the word before the date follow `Lang` (`nl`, `de`, `fr`, `es`, English otherwise). A string replaces the phrase and keeps the dated part. The date is that of the machine that exports, not the revision date in the footer. It stays on a released document, since a printed copy of a released document goes stale too.
+
+The line stands in the side margin, so the header, classification, footer, logo and page number stay where they are. It is not on the cover, which has no margin, and it is PDF only. Keep the phrase short, because it is set as one line: a line too long for the page, or a right margin under 4 mm, is a warning.
+
+**Keywords and subject.** A document management system finds a PDF by what the file says about itself. Next to the title and author, the export writes `Keywords` and `Subject` into the PDF's document information, and into `<meta name="keywords">` and `<meta name="description">` in the HTML export:
+
+```yaml
+Keywords: [pump station, maintenance]     # or: pump station, maintenance
+Subject: How to service the P-100 pump
+```
+
+`Keywords` is a list or a comma-separated string. Empty and repeated words are dropped, and a list entry that holds a comma counts as two words, because a PDF keeps its keywords as one comma-separated string. `Subject` is one line. A value of another shape (a mapping, or a list as `Subject`) is a warning and is ignored. An `.html` input that declares its own `keywords` or `description` keeps it.
+
+**The source in the PDF.** `Attach Source: true` embeds the document's own Markdown file in the PDF, under its own name. Open the attachments pane of a PDF reader to get it back, or `pdfdetach -save 1 document.pdf`. What is embedded is the source as this export rendered it, so with the revision date it stamps: after an ordinary export it is byte for byte the file on disk, and after `--release` it is the revision that was released, not the next one the document moves on to. It is one file: an `[!include]` line is in it as a line, and images and included files are not. PDF only; the HTML export carries no attachment.
+
+The attachment is the whole source, for everyone who gets the PDF: the full frontmatter, HTML comments and any path you wrote in it.
+
+A PDF conformance level (`PDF Variant`) may not allow it. An ordinary PDF, PDF/A-3, PDF/A-4e, PDF/A-4f and PDF/UA take the attachment. PDF/A-1 allows none, PDF/A-2 and PDF/A-4u only files that are PDF/A themselves, and PDF/X is a print-exchange format; there the export raises a warning and writes the PDF without the attachment. The same goes for a WeasyPrint without `--attachment`.
 
 **Redline between revisions.** `--diff` exports the document with what changed since an earlier version drawn on it. The earlier version is a file (an old copy kept beside the document) or a git ref, the document as it was in that commit, tag or branch:
 
@@ -499,6 +594,42 @@ What a redline does not show:
 
 A value that is not an existing file is read as a git ref, and git is then asked for the document at that ref. A value that starts with `-` or contains `:` is refused (exit 2); an unknown ref, a document that did not exist at that ref, or a folder outside any repository is exit 3.
 
+## Review marks
+
+A reviewer can write in the document itself, in [CriticMarkup](https://github.com/CriticMarkup/CriticMarkup-toolkit):
+
+| Written | Renders as |
+|---|---|
+| `{>> comment <<}` | A note in the line, in small type behind a coloured bar, introduced with "Comment:" |
+| `{== highlighted ==}` | Marked text |
+| `{++ added ++}` | Inserted text, green and underlined |
+| `{-- removed --}` | Deleted text, red and struck through |
+| `{~~ old ~> new ~~}` | The old text deleted, the new text inserted |
+
+They work in running text, headings, lists, quotes, admonitions, footnotes and table cells, and in included documents. The label of a comment follows `Lang` (`nl` gives "Opmerking:").
+
+A comment is text and nothing else: Markdown, HTML, a `{{variable}}` or a `|` in it is shown as typed, and a `|` does not split a table cell. Removed text does nothing: an `[!include]` or an image in it is not read. A comment or removed text in a heading or a caption is drawn in a paragraph of its own behind it, so it never reaches the table of contents, the PDF outline or the running header. A comment behind a directive or a container's opening line moves behind it in the same way.
+
+To add, remove or highlight whole blocks, put the mark on lines of its own:
+
+```markdown
+{++
+## Commissioning
+
+1. Fill and vent both pumps.
+++}
+```
+
+Whole table rows can be marked too: `{++| Flow meter | DN 125 |++}`. A mark that starts in one paragraph and ends in another without lines of its own cannot be drawn. It is left as typed, with a warning, and so is a mark that is never closed.
+
+Marks in inline code and in code blocks are left alone. To show the characters elsewhere, escape the brace: `\{>>`. Attributes such as `{.class}` and `{#id}` keep working on the same line.
+
+Review marks are normal while a document is in work, so nothing is said about them. In a `Released` / `Vrijgegeven` document they raise a warning, and `--strict` then refuses the export. `--inspect` reports how many there are, in included documents too, as `reviewMarks`. An export never removes or accepts a mark: settle it in the source.
+
+In a redline (`--diff`, see [Document control](#document-control)), a mark that did not change is drawn as usual, a new one is drawn as inserted, and one that is gone is struck through as it was typed.
+
+The VS Code live preview does not show review marks.
+
 ## Markdown features
 
 Beyond standard markdown-it (tables, typographer, linkify):
@@ -506,7 +637,13 @@ Beyond standard markdown-it (tables, typographer, linkify):
 - **Includes** — `[!include](other.md)` on its own line splices in another file: frontmatter and its own TOC are stripped, `(Rev. X)` is appended to its first heading, relative image paths are rewritten, circular includes are guarded. A directive inside a fenced code block is shown as written, wherever the fence is nested (a list item, an admonition), so a document can show the syntax. Two extensions:
   - **Non-markdown files** are quoted as a fenced code block with the language inferred from the extension (`.ts` → typescript, `.ps1` → powershell, …), so docs can quote live source instead of a copy that rots. The fence is grown longer than any backtick run inside the file.
   - **`#L` fragments** take only those lines — `[!include](src/types.ts#L10-L25)`, or `#L10` for one line. On a markdown include the excerpt is spliced inline (no page break, no revision heading).
+  - **`#region=` takes a named region** — `[!include](src/client.ts#region=setup)` takes the lines between `#region setup` and its `#endregion`, so an excerpt stays right when lines are added above it. The markers are the ones editors fold on, behind any comment opening: `//#region setup`, `# region setup`, `-- #region setup`, `/* #region setup */`, `<!-- #region setup -->`, `#pragma region setup`, and Visual Basic's `#Region "setup"` with `#End Region`. The marker lines are left out, those of nested regions too, and the indentation all lines share is dropped. The name is matched exactly and may hold spaces: `#region=Read properties`. It works wherever a line range does: with a language title, on a data file (the header line is kept), and on a markdown file, where the region is spliced inline and only the `<!-- #region … -->` form counts, outside code blocks. A name the file does not have is a warning that lists the regions it has, and nothing is included; so are a region that is empty or never closed. When two regions share a name the first is taken, with a warning.
   - **Data files become tables** — `[!include](parts.csv)` renders a `.csv` or `.tsv` file as a table, read at every export, so a parts list or a price table stays the file's and not a pasted copy. The first record is the header. A `.csv` may use commas or semicolons (the first line decides, so an Excel export from a comma-decimal locale works as it is); quoted fields, doubled quotes and line breaks inside quotes are read as CSV defines them. A column that holds only numbers is right-aligned. Every cell is text and nothing else: a `|`, a backtick, `{.class}`, `{{Name}}` or `<tag>` in the data shows as written. `#L5-L20` takes those lines of the file and always keeps the header, a `Table: caption` line under the directive captions it, and a language title (`[!include](parts.csv "csv")`) quotes the file as source instead.
+  - **Excel workbooks become tables** — `[!include](bom.xlsx)` renders the first visible sheet of an `.xlsx` or `.xlsm` file, `#Sheet name` another sheet, and `#Sheet name!A1:D20` a cell range. The sheet name is written as it is on the tab, spaces and parentheses included, with no escaping: `[!include](bom.xlsx#BOM (2)!A1:D20)`. Excel's own spelling, `'BOM (2)'!$A$1:$D$20`, is read too. The first row is the header; without a range the table runs from the first filled cell to the last, and empty rows are left out. Cells show what the workbook shows: a formula is the result the workbook stored, and numbers and dates follow the cell's number format, always with a decimal point and a comma for thousands. A date the workbook leaves to the reader's system settings (Excel's default short date) is written as an ISO date, `2026-03-05`, and a number without a format is written out in full. Number columns are right-aligned, and every cell is text, as in a `.csv`. A `Table: caption` line captions it, and `--watch` follows the file.
+    - Hidden rows and columns inside the range **are included**; the progress line counts them. A merged cell has its text in its first cell.
+    - A formula cell with no stored result, which is what a workbook written by a script can hold, is left blank with a warning. Opening and saving the workbook in Excel fills it in.
+    - A sheet that does not exist (the warning lists the ones there are), a bad or empty range, a password-protected or damaged workbook, and a language title are each a warning, and the directive stays as written. So is `.xls` or `.xlsb`: save the workbook as `.xlsx`.
+    - Bounds, each a warning when crossed: a 50 MB file, 100,000 cells and 5 million characters in one table, 64 MB for one unpacked sheet.
   - **A link title overrides the language** — `[!include](Main.config "xml")`, for extensions that don't identify their content. Combines with a range: `[!include](Main.config#L5-L40 "xml")`. Because a language only means anything for a code block, giving one also *forces* code-block treatment — which is how a `.md` file can be quoted as source instead of spliced in.
 - **Table of contents** — an existing TOC list (e.g. from VS Code's *Markdown All in One*) is detected, wrapped in `<nav class="toc">`, and rebuilt from the merged headings of the final document.
 - **Admonitions** — MkDocs style (`!!! warning "Title"` with 4-space-indented body) and container style (`::: tip Title` … `:::`). Aliases: note, abstract/summary/tldr, info/todo, tip/hint/important, success/check/done, question/help/faq, warning/caution/attention, failure/fail/missing, danger/error, bug, example, quote/cite.
@@ -516,24 +653,53 @@ Beyond standard markdown-it (tables, typographer, linkify):
 - **Infographics** — ` ```infographic ` fences render [AntV Infographic](https://github.com/antvis/infographic)'s declarative syntax — lists, sequences, hierarchies, comparisons and charts, 276 templates — to SVG, with no browser. A block starts with `infographic <template-name>`; an unknown name is refused, naming the closest real one when there is one, rather than silently rendering a different template. Text is set in Arial, since the library's fonts live on Ant Group's CDN — except the one the built-in `hand-drawn` theme asks for, which ships with this tool (a 53 KB Latin subset of [851手書き雑フォント](https://pm85122.onamae.jp/851fontpage.html), embedded in each diagram that uses it; see `assets/fonts/`) so that `theme hand-drawn` looks hand-drawn in the PDF and the HTML export alike. Many templates give text a **fixed slot**: keep labels short, or they wrap into the text below — exactly as they do in a browser. Icons are [Iconify](https://icon-sets.iconify.design/) names such as `mdi/home`; see `--infographic-icons`. One PDF limitation: WeasyPrint draws nothing for a shape filled with a partly transparent gradient, so 15 of the templates lose some shapes there — the arrows between `sequence-steps-simple`'s steps, for one.
 - **Colour emoji in a diagram label** render when the installed WeasyPrint can actually draw them, and are otherwise stripped rather than crashing the export — checked once per run against the real binary, not guessed from a version number.
 - **draw.io** — `![Caption](diagram.drawio)` renders page 1; `![…](diagram.drawio#page=2)` selects a page. Requires the draw.io desktop app.
+- **QR codes** — a ` ```qr ` fence draws its content (a URL or any short text) as a QR code, in the PDF and the HTML export. It is inline SVG, so it is sharp at any print size, and the content is only encoded, never opened or fetched. A `Figure:` caption under it is numbered with the other figures. The printed side is 30 mm, white margin included; ` ```qr size=50mm ` changes it (10 mm to 200 mm, in `mm`, `cm`, `in`, `pt` or `px`). The content is taken as written: `{{Variables}}` are not substituted inside a fence. A code holds up to 2331 bytes of UTF-8 text; more than that, or an empty fence, warns (so `--strict` refuses the document) and draws nothing. The longer the text, the finer the code, so print a long one larger.
+  ````markdown
+  ```qr
+  https://example.com/manuals/pump
+  ```
+
+  Figure: Scan for the live instruction
+  ````
 - **Math** — KaTeX, inline `$…$` and block `$$…$$`.
 - **Abbreviations** — `*[ABBR]: Definition` definitions get `<abbr>` markup plus an auto-generated, alphabetised glossary section (localised via `Lang`).
-- **Footnotes, task lists** — task checkboxes are replaced with print-safe SVGs.
+- **Footnotes, task lists** — task checkboxes are replaced with print-safe SVGs. `PDF Forms: true` makes them fillable in the PDF; see Document control.
 - **Emoji** — rendered as inline [Twemoji](https://github.com/jdecked/twemoji) SVG images (baseline-aligned, font-independent, inlined as data URIs) so they look the same in every theme and on any host.
 - **Icons** — Font Awesome Free (`fa-…`) and Phosphor (`ph ph-…`, `ph-bold …`) classes are auto-detected; only the needed font CSS is fetched (and disk-cached for offline reuse).
 - **Attributes** — `{.class}` via markdown-it-attrs, e.g. `## Chapter {.page-break-before}`.
+- **Appendices** — `## Drawings {.appendix}` labels the heading "Appendix A. Drawings", the next one "Appendix B.", in the document's `Lang` (`nl` gives "Bijlage A.", `de` "Anhang A.", `fr` "Annexe A.", `es` "Anexo A.", English otherwise). With `Numbered Headings` on, its sub-headings are numbered `A.1`, `A.1.1`; with it off, only the appendix headings themselves get a label. The table of contents, the running header and a numbered reference show the same label. An appendix runs until the next heading of its own level or higher, and an unmarked heading after it goes on with the ordinary numbers. The class works on any level, so it also marks a whole included document from its `#` title. Add `.page-break-before` to start an appendix on a new page: `## Drawings {.appendix .page-break-before}`.
 - **Resizing an inline image** — `![Caption](image.png){style="width:150px"}`. Use `style="width:..."`, not a bare `{width=150px}`: every theme's CSS sets `img { width: auto }`, which overrides a plain HTML `width` attribute but not an inline `style`.
 - **Hex color chips** — inline code containing a hex value (`` `#009146` ``) is rendered with that color as background.
 - **Keyboard keys** — `<kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Space</kbd>` renders as key caps.
 - **Highlight, subscript, superscript** — `==highlighted==`, `H~2~O`, `x^2^`.
 - **Redline marks** — `<ins>inserted</ins>` and `<del>deleted</del>` render as green-underlined and red-struck spans, for revision-marked documents. The tint is on the **HTML tags**, so plain markdown stays portable: `~~struck~~` is an ordinary strikethrough and `++underlined++` a plain underline (the underline markdown otherwise lacks), neither implying a tracked revision. `<u>` and `<s>` are likewise plain.
+- **Review marks** — `{>> comment <<}`, `{== highlighted ==}`, `{++ added ++}`, `{-- removed --}` and `{~~ old ~> new ~~}`, for reviewing in the document itself. See [Review marks](#review-marks).
 - **Spanning table cells** — `{colspan=2}` / `{rowspan=2}` on a cell (via markdown-it-attrs). The covered cells are simply *not written*, so a spanning row has fewer `|` cells than the header.
 - **Definition lists** — a term on one line, `: definition` on the next.
 - **Code line highlighting** — ` ```typescript:2,4-6 ` tints those lines. The colon suffix is deliberate: a `{2,4-6}` suffix would be swallowed by markdown-it-attrs, which already owns `{…}` on fence lines.
+- **Code titles** — ` ```ts title="src/index.ts" ` puts a header on the code block, in the PDF and the HTML export. It combines with line highlighting (` ```ts:2,4-6 title="src/index.ts" `), `Code Line Numbers` and the `copy` / `nocopy` flags, in any order after the language; the Copy button copies the code and not the title. The title is text and is shown exactly as typed: `<b>`, `**` and backslashes are characters. There is no escape for a quote, so put a title that holds a `"` in single quotes: `title='say "hi"'`. A diagram fence (` ```mermaid `, ` ```dot `, ` ```infographic `) has no header: a title there is a warning and the diagram renders as usual. Use a `Figure:` caption instead.
 - **Copy buttons** — in the HTML export every code block gets a Copy button (shown on hover, always on touch screens). It copies the code exactly, without line numbers, and confirms in the theme's accent colour. Set `Copy Buttons: false` to keep buttons only on blocks you flag with ` ```powershell copy `; ` ```bash nocopy ` opts one block out either way, and both flags combine with line highlighting (` ```powershell:2 copy `). The PDF never shows a button. A real clipboard button in a PDF would need Acrobat-only PDF JavaScript, so there the code stays selectable text.
 - **Captions** — a `Table: caption` or `Figure: caption` paragraph directly under a table, an image or a rendered diagram (Mermaid, Graphviz, infographic) becomes an auto-numbered caption (`Table 1.`, `Figure 1.`); the two counters are independent. Feeds the optional `List of Tables` / `List of Figures` indexes. The labels and index headings follow `Lang` (`nl` gives `Tabel 1.` and `Lijst van tabellen`; also `de`, `fr`, `es`, English otherwise); the `Table:` / `Figure:` source syntax stays the same in every language.
+- **Caption ids** — give a caption an id of your own with `Figure: Pump layout {#fig-pump}` (or `Table: Sizes {#tbl-sizes}`), so a reference can point at it. A class may stand beside the id. A caption without one keeps its generated id (`figure-1`, `table-1`), which shifts when a caption is added above it.
 - **Columns** — `:::: columns` wrapping `::: column` blocks lays content out side by side. Nested containers must use fences of *differing* length (`::::` outside, `:::` inside) — equal-length fences are ambiguous to markdown-it-container.
+- **Work-instruction steps** — inside `::: steps`, each item of the ordered list is one step: a number badge, the text, and the step's first image beside the text. A step is never split across pages, unless it is taller than a page on its own. The image is the first one in the step's own paragraphs (markdown or a raw `<img>`); images in a nested list, table or quote stay where they are, and so does a second image. A `Figure:` caption under the image goes with it. Numbering follows the list's own start number; in a `--diff` redline a deleted step shows × and takes no number, so the other numbers are those of the new document. On a narrow screen the HTML export puts the image under the text. To put an admonition or another `:::` block inside a step, give the outer fence more colons (`:::: steps`).
+- **Image callouts** — `{callouts="1:20%,35%; 2:60%,70%"}` on any image draws numbered markers over it, in the PDF and the HTML export: each entry is a number, then the position as percentages of the image from its left and top edge. A value that cannot be read warns (so `--strict` refuses the document) and the plain image is drawn. A raw tag takes the same value: `<img src="panel.png" callouts="1:20%,35%">`.
+  ```markdown
+  ::: steps
+  1. Switch off the main isolator and lock it.
+
+     ![Isolator](isolator.jpg)
+
+  2. Check that the gauge shows zero.
+  3. Note the drain tap (1) and the earth strap (2).
+
+     ![Panel](panel.png){callouts="1:20%,35%; 2:60%,70%"}
+
+     Figure: The control panel
+  :::
+  ```
 - **Landscape / portrait sheets** — `::: landscape` gives its content its own rotated sheet, for wide tables; `::: portrait` is the mirror, forcing an upright sheet inside a landscape document. Each forces its own orientation regardless of the document's `Orientation`, so a container matching the default is simply a no-op.
+- **Numbered references** — `[](#fig-pump){.ref}` renders what its target is called, as a link: "Figure 3" or "Table 2" for a caption, in the document's `Lang` (`nl` gives "Figuur 3"), "2.1" for a numbered heading, "Appendix A" for an appendix. The label is read from the caption or heading itself, so the two cannot disagree, and it follows when something is inserted above. A target may stand before or after the reference. Text between the brackets is kept in front: `[as shown in](#fig-pump){.ref}` gives "as shown in Figure 3" (a label you typed yourself is not repeated). When headings are not numbered, a reference to one shows the heading's text. `{.ref .page-ref}` adds the page number in the PDF: "Figure 3 (page 12)". A reference to an anchor that does not exist, or to something that is neither a caption nor a heading, is a warning, so `--strict` refuses it; the page then shows the anchor (`#fig-pump`) and never an empty link.
 - **Cross-references** — `[text](#anchor){.page-ref}` appends the target's resolved page number at export time, worded in the document's `Lang` (`nl` gives "(blz. 12)").
 - **Table fitting** — words are never broken inside a table: cells wrap at word boundaries only, with hyphenation off, because a value split mid-word reads as a typo. A table whose header has 10 or more columns is tagged dense automatically and buys its width back from padding and type size (13px → 5px horizontal padding, 0.8em text) rather than from the words. A table still too wide after that wants `::: landscape` or fewer columns.
 - **Scheme classes** — every palette exposes two utility classes for inline colour blocks, `<theme>-<palette>-scheme` (heavy) and `<theme>-<palette>-light-scheme` (content-first), e.g. `<div class="default-navy-scheme">…</div>`. The text colour is picked automatically: white where it clears WCAG AA against the background, the palette's darkest stop where it doesn't, so a pale `main` can't produce unreadable white-on-light text.
@@ -552,7 +718,7 @@ Beyond standard markdown-it (tables, typographer, linkify):
 | `EXPORT_PDF_IMAGE_QUALITY`                    | JPEG quality for resized body images, 1–100 (default 88)             |
 | `EXPORT_PDF_LOGO`                             | Override the header/footer logo path                                 |
 | `EXPORT_PDF_LOGO_WHITE`                       | Override the cover-page (white) logo path                            |
-| `EXPORT_PDF_CONCURRENCY`                      | Max diagrams/images rendered at once, 1–64 (default 4)               |
+| `EXPORT_PDF_CONCURRENCY`                      | Max diagrams/images rendered at once, and max documents at once in a batch (1–64, default: 4) |
 | `EXPORT_PDF_MAX_RESPONSE_MB`                  | Ceiling on a single remote fetch, 1–2048 (default 50)                |
 | `EXPORT_PDF_ALLOW_PRIVATE_HOSTS`              | Allow fetches to loopback/private/link-local addresses (default off) |
 
@@ -617,6 +783,8 @@ someone else's repository and pressing <kbd>⌘S</kbd> is enough to start a run.
   array, so nothing in a document or a path can become shell syntax.
 - **Redirects cannot change scheme or carry headers cross-origin**, and a single
   response is capped (`EXPORT_PDF_MAX_RESPONSE_MB`).
+- **`Attach Source` attaches the document and nothing else.** The key is a yes or a no: it takes no file name, and a value that looks like one is a warning. The exporter hands WeasyPrint the bytes through its own local server and never a path, so WeasyPrint keeps running with `http`, `https` and `data` as the only schemes it may read.
+- **A form in the PDF has only the fields the exporter made.** `PDF Forms` turns task-list checkboxes and open sign-off cells into fields with generated names. Any other form control written as HTML in the document (`<input>`, `<button>`, `<select>`, `<textarea>`) is shown as static text, so a document cannot put in a button that sends what the reader typed to an address of its choosing.
 
 **Not contained — by design:**
 
@@ -636,6 +804,7 @@ someone else's repository and pressing <kbd>⌘S</kbd> is enough to start a run.
   your file-read permissions: skim the frontmatter and the `[!include]` lines
   first, or turn off `platenMarkdownExport.exportOnSave` so nothing runs
   unattended. Per-document, `Export On Save: false` does the same.
+- **A document can attach other files from its own folder.** WeasyPrint embeds what a hand-written `<link rel="attachment" href="notes.txt">` names, with or without `Attach Source`, and no page of the PDF shows it. That reaches files in the document's directory and below; anything above it, and any `file://` URL, is refused.
 
 ## Development
 

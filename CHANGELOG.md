@@ -8,6 +8,130 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Several documents in one run.** Name more than one file, or a folder, and
+  each document exports with the same flags: one result line per document, a
+  summary, and the worst exit code of the runs. A folder is searched with its
+  subfolders for `.md` files whose own frontmatter declares a `Mode`; hidden
+  folders and `node_modules` are skipped. A document that fails does not stop
+  the others. Each document runs in a process of its own, at most
+  `EXPORT_PDF_CONCURRENCY` at a time, and they share that number as one render
+  budget. Two documents that write the same output file fail the run.
+  `--output`, `--watch`, `--open`, `--diff`, `--inspect`, `--preview-cover` and
+  `--json` take a single document and exit 2 with more.
+- **`--tag`: a release recorded in git.** With `--release`, the document is
+  committed as it was released, that file alone, and the commit gets an
+  annotated tag `<name>-Rev<revision>`, which `--diff` can then name. Spaces in
+  the document's name become hyphens in the tag. Other staged changes stay staged, and nothing is pushed. A folder that is no git
+  work tree, a tag that exists, a merge or rebase in progress, a missing git
+  identity or a name git does not allow in a tag is refused with exit 2 before
+  anything is exported. Commit hooks and signing apply as usual; a commit a
+  hook added other files to is taken back. With `--strict`, a run that raised a
+  warning is not committed, not tagged and not released.
+- **Review marks.** The five CriticMarkup forms render: `{>> comment <<}` as a
+  labelled note in the line, `{== text ==}` highlighted, `{++ text ++}` and
+  `{-- text --}` with the insert and delete tints, `{~~ old ~> new ~~}` as
+  both. They work in table cells, headings and included documents, and a mark
+  on lines of its own holds whole blocks. Comment text never starts markup,
+  removed text reads no file, and marks in code stay as typed. A released
+  document that still has any warns, so `--strict` refuses it; `--inspect`
+  reports `reviewMarks`. The comment label follows `Lang`.
+- **Review date.** `Review Date: 2027-03-01` in the frontmatter records when a
+  document has to be looked at again. Once that day has passed the export warns,
+  so `--strict` refuses it, and `--lint` reports `review-overdue` (which
+  `--lint-skip` accepts). `--inspect` reports `reviewDate` and `reviewOverdue`.
+  A value that is not a date warns.
+- **Uncontrolled-copy line.** `Uncontrolled Copy: true` prints a line up the
+  right margin of every PDF page, after the cover, with a phrase and the export
+  date, in the document's `Lang`. A string replaces the phrase. Header, footer
+  and page margins are unchanged.
+- **Keywords and subject.** `Keywords` (a list or a comma-separated string) and
+  `Subject` in the frontmatter are written to the PDF's document information and
+  to `<meta>` tags in the HTML export.
+- **Attach the source.** `Attach Source: true` embeds the document's Markdown
+  file in the PDF, byte for byte as it was rendered and under its own name.
+  WeasyPrint reads it from the exporter's local server, so it still runs with
+  `http`, `https` and `data` as the only schemes it may read. A `PDF Variant`
+  that does not allow the attachment (PDF/A-1, PDF/A-2, PDF/A-4u, PDF/X), a
+  WeasyPrint without `--attachment`, or an attachment it could not load is a
+  warning, and the PDF is written without it.
+- **Fillable PDF.** `PDF Forms: true` makes task-list checkboxes and the empty
+  name, date and signature cells of the sign-off table fields that can be
+  filled in; `[x]` starts ticked. Field names are generated, and a form control
+  the document wrote as HTML is shown as static text, never as a live field.
+  In PDF/A and PDF/X, or with a WeasyPrint without `--pdf-forms`, it is a
+  warning and the PDF is static. The HTML export does not change.
+- **Numbered references.** `[](#fig-pump){.ref}` renders the label and number
+  of the caption it points at ("Figure 3", in the document's `Lang`), or the
+  number of a numbered heading, as a link. Text between the brackets is kept in
+  front, and `{.ref .page-ref}` adds the page number. A caption takes an id of
+  its own on its line: `Figure: Pump layout {#fig-pump}`. A reference to an
+  anchor that does not exist, or that has no number, is a warning. The label is
+  read from the target, so it cannot differ from it.
+- **Appendices.** A heading marked `{.appendix}` is labelled "Appendix A.",
+  "Appendix B." in the document's `Lang`, and with `Numbered Headings` on its
+  sub-headings are numbered `A.1`, `A.1.1`. The labels are given in the same
+  pass as the heading numbers, before the table of contents is rebuilt, so the
+  two always agree. A numbered reference to an appendix shows "Appendix A".
+- **Excel includes.** `[!include](bom.xlsx)` renders a sheet of an Excel
+  workbook as a table at every export: the first visible sheet, a named one with
+  `#Sheet`, or a cell range with `#Sheet!A1:D20`. The first row is the header,
+  formula cells show the result the workbook stored, numbers and dates follow
+  the cell's format, and number columns are right-aligned. Every cell is read as
+  text, so a workbook can never start markup. A workbook that is too large,
+  damaged, encrypted, or has no such sheet or range is a warning and nothing is
+  included. New dependencies, none with dependencies of its own: `fflate`
+  (MIT), `sax` (BlueOak-1.0.0) and `numfmt` (MIT).
+- **Include by region.** `[!include](client.ts#region=setup)` takes the lines
+  between `#region setup` and its `#endregion`, in any comment style editors
+  fold on (`//`, `#`, `--`, `/* */`, `<!-- -->`, `#pragma region`, Visual
+  Basic's `#Region "setup"`). Marker lines are left out, those of nested regions
+  too, and shared indentation is dropped. It works wherever a `#L` range does,
+  with a language title as well. A region that does not exist is a warning that
+  names the regions the file has, and nothing of the file is included.
+- **Code titles.** `title="src/index.ts"` in a fence's info string draws a
+  header on the code block, in the PDF and the HTML export. It works beside
+  line highlighting, line numbers and the `copy` / `nocopy` flags, and is not
+  part of what the Copy button copies. The title is text, never markup. On a
+  diagram fence it is a warning and changes nothing.
+- **QR codes.** A ` ```qr ` fence renders its content as a vector QR code in PDF
+  and HTML, takes a `Figure:` caption, and has one option, `size=` (default
+  30 mm). Nothing is fetched. Content too long for a QR code warns and renders
+  nothing. The encoder is `qrcode-generator` 2.0.4 (MIT, no dependencies).
+- **Work-instruction steps.** `::: steps` around an ordered list lays each item
+  out as a step: a number badge, the text, and the step's first image beside it,
+  with its `Figure:` caption. A step is not split across pages, and the colours
+  are the theme's own. A container without an ordered list warns.
+- **Image callouts.** `{callouts="1:20%,35%; 2:60%,70%"}` on an image draws
+  numbered markers at those percentages of the image, in PDF and HTML, inside
+  steps or anywhere else. A malformed value warns and draws the plain image.
+
+### Changed
+
+- **`--input` is repeatable.** The last one used to win and the others were
+  dropped without a word; now they are all exported.
+- **A first positional argument that is a document is no longer read as the
+  stylesheet.** `a.md b.md` used to inline `a.md` as CSS into `b.md`. A
+  stylesheet in front (`theme.css doc.md`) works as before.
+- **An include of an `.xlsx`, `.xlsm`, `.xls` or `.xlsb` file no longer quotes the
+  binary file as a code block.** The first two render a table; the last two are a
+  warning that asks for an `.xlsx`.
+
+### Fixed
+
+- **A caption or heading with a `$` in it is listed as written.** A caption such
+  as `Table: Costs $1000` put a copy of the table of contents in the middle of
+  its List of Tables entry, and `$&` in a heading did the same to the table of
+  contents: the text was read as a replacement pattern.
+- **A redline keeps the attributes of a link with the link.** In a changed
+  paragraph, `[text](#anchor){.page-ref}` could be cut in two by a revision
+  mark, which showed `{.page-ref}` as text and lost the page number.
+- **A frontmatter value cannot close the `<style>` block it is written into.**
+  A watermark text, a running header or a classification that held `</style>`
+  ended the stylesheet there, and what followed was read as HTML. Such a value
+  now stays text.
+
 ## [1.8.1] - 2026-12-22
 
 ### Fixed
