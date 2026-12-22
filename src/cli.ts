@@ -26,7 +26,7 @@ subfolders included, whose frontmatter declares a Mode (hidden folders and
 node_modules are skipped). Each document gets the same flags and a result line of
 its own; one that fails does not stop the others, and the exit code is the worst
 of the runs. --output, --watch, --open, --diff, --inspect, --preview-cover and
---json take a single document.
+--json and --tag take a single document.
 
 Options:
   -i, --input <file>       Input .md or .html file, or a folder (overrides
@@ -82,6 +82,13 @@ Options:
                            Progress. Only does this for a document whose Status is
                            Released (or Vrijgegeven). No export does it without
                            this flag
+      --tag                With --release: commit the document as it was released,
+                           that file alone, and put an annotated tag
+                           <name>-Rev<revision> on the commit, so --diff can name
+                           it later. Local only, nothing is pushed. Refused before
+                           the export when it could not work: no git repository,
+                           the tag exists, a merge or rebase is in progress, or
+                           the document's name cannot be part of a tag
       --no-bump            Don't modify the source markdown at all — skips the
                            revision-date stamp and the TOC attribute cleanup as well
                            as the release. Useful in CI
@@ -502,6 +509,7 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
     let watch                     = false;
     let noBump                    = false;
     let release                   = false;
+    let tag                       = false;
     let noRevisionBump            = false;
     let setup                     = false;
     let dryRun                    = false;
@@ -556,6 +564,7 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
             case '--watch':                 watch          = bare(flag, value); break;
             case '--no-bump':               noBump         = bare(flag, value); break;
             case '--release':               release        = bare(flag, value); break;
+            case '--tag':                   tag            = bare(flag, value); break;
             case '--no-revision-bump':      noRevisionBump = bare(flag, value); break;
             case '--setup':                 setup          = bare(flag, value); break;
             case '--dry-run':               dryRun         = bare(flag, value); break;
@@ -604,7 +613,7 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
 
     if (actions.length) {
         return { inputFile: '', batch: null, stylesheetPath: null, theme, mode: null, output: null,
-                 dpi: null, quiet, open: false, noBump: false, release: false,
+                 dpi: null, quiet, open: false, noBump: false, release: false, tag: false,
                  noRevisionBump: false, setup, checkSetup, json, watch: false, dryRun: false,
                  clearCache: clearCacheFlag, strict: false, inspect: false,
                  previewCover: false, remoteImages: true,
@@ -625,7 +634,7 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
         // stdout: each of these means something for a single document only.
         assertBatchable(split.inputs, [
             output !== null && '--output', watch && '--watch', open && '--open', diff !== null && '--diff',
-            inspect && '--inspect', previewCover && '--preview-cover', json && '--json',
+            inspect && '--inspect', previewCover && '--preview-cover', json && '--json', tag && '--tag',
         ].filter((f): f is string => Boolean(f)));
         batch = { inputs: split.inputs, argv: [...(stylesheet ? ['-s', stylesheet] : []), ...flagsOnly(tokens)] };
     }
@@ -645,6 +654,16 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
     // export would look like it succeeded.
     if (releaseNote !== null && !release)
         throw new ExitError('Error: --release-note only means something with --release\n', 2);
+
+    // A tag names a release, so there has to be one, and one that writes: under
+    // --no-bump the document never moves on. A watch would commit in a loop.
+    if (tag) {
+        if (!release) throw new ExitError('Error: --tag only means something with --release\n', 2);
+        const clash = [noBump && '--no-bump', watch && '--watch', inspect && '--inspect']
+            .filter((f): f is string => Boolean(f));
+        if (clash.length)
+            throw new ExitError(`Error: --tag cannot be combined with ${clash.join(', ')}\n`, 2);
+    }
 
     // An unknown rule name is a usage error whether or not --lint is there to
     // use it, so the list is parsed before the pairing is checked.
@@ -706,7 +725,7 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
             `Error: --infographic-icons must be one of: ${INFOGRAPHIC_ICON_PROVIDERS.join(', ')}; got "${infographicIconsRaw}"\n`, 2);
 
     return { inputFile: input, batch, stylesheetPath: stylesheet ?? null, theme, mode, output,
-             dpi, quiet, open, noBump, release, noRevisionBump, setup: false, checkSetup: false, json, watch,
+             dpi, quiet, open, noBump, release, tag, noRevisionBump, setup: false, checkSetup: false, json, watch,
              dryRun, clearCache: false, strict, inspect, previewCover, remoteImages: !noRemoteImages,
              releaseNote, themePaths,
              pdfVariant: pdfVariantRaw,

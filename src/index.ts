@@ -37,6 +37,7 @@ import { FRONT_BLOCKS_CSS, hasFrontBlocks } from './front-blocks';
 import { lintRenderedHtml, type LintRule } from './lint';
 import { REDLINE_CSS } from './redline';
 import { buildRedline, hasRedline, redlineOutputPath, type Redline } from './redline-run';
+import { prepareReleaseTag, commitAndTag, type ReleaseTag } from './release-tag';
 import { startServer, exportPdf, colorEmojiRenderingSupported, allowedProtocolsSupported } from './weasyprint';
 import { startWatch }             from './watch';
 import { spawn } from 'child_process';
@@ -613,7 +614,7 @@ async function reportLint(o: {
  */
 export async function main(opts: { inWatch?: boolean; argv?: string[]; now?: Date } = {}): Promise<ExportResult> {
     const now = opts.now ?? new Date();
-    const { inputFile, batch, stylesheetPath: cliStylesheet, theme: cliTheme, mode: cliMode, output: cliOutput, dpi: cliDpi, pdfVariant: cliPdfVariant, infographicIcons: cliInfographicIcons, quiet, open, noBump, release, noRevisionBump, setup, checkSetup, json, watch, dryRun, clearCache: clearCacheFlag, strict, inspect, previewCover, remoteImages, releaseNote, themePaths, lint, lintSkip, diff } = parseArgs(opts.argv);
+    const { inputFile, batch, stylesheetPath: cliStylesheet, theme: cliTheme, mode: cliMode, output: cliOutput, dpi: cliDpi, pdfVariant: cliPdfVariant, infographicIcons: cliInfographicIcons, quiet, open, noBump, release, tag, noRevisionBump, setup, checkSetup, json, watch, dryRun, clearCache: clearCacheFlag, strict, inspect, previewCover, remoteImages, releaseNote, themePaths, lint, lintSkip, diff } = parseArgs(opts.argv);
     setQuiet(quiet);
     // Per run, so a --watch loop judges each export on its own rather than
     // failing every export after the first one that warned.
@@ -793,6 +794,16 @@ export async function main(opts: { inWatch?: boolean; argv?: string[]; now?: Dat
 
     validate(weasyprintPath, isMarkdownInput ? null : htmlFile, markdownFile, stylesheetPath, !hasPdf);
 
+    // Before the export, not after it: a tag that cannot be made should not be
+    // news at the end of a long render, with the release already cut.
+    let releaseTag: ReleaseTag | null = null;
+    if (tag) {
+        if (modes.length === 0)
+            throw new ExitError('Error: --tag has nothing to tag: the document sets no Mode, so nothing is exported\n', 2);
+        releaseTag = prepareReleaseTag({ file: markdownFile, revision, releasing: source?.releasing ?? null });
+        if (dryRun) log(`Would tag  : ${releaseTag.tag}, on a commit of ${path.basename(releaseTag.file)} alone`);
+    }
+
     // After `validate`, so a missing document is reported as that; before the
     // dry run, so a ref that cannot be read fails there too. The comparison
     // needs the Markdown: an HTML input has no earlier revision to read it from.
@@ -840,6 +851,7 @@ export async function main(opts: { inWatch?: boolean; argv?: string[]; now?: Dat
     return executeExport({
         inputFile, htmlFile, markdownFile, isMarkdownInput, fm, source, renderSource,
         stylesheetPath, plan, weasyprintPath, open, strict, now,
+        releaseTag: releaseTag && { ...releaseTag, note: releaseNote },
     });
 }
 
@@ -865,6 +877,8 @@ interface ExecuteOptions {
     strict: boolean;
     /** The clock for the dates the export itself writes. Default: now. */
     now?: Date;
+    /** `--tag`: the tag to make once every output has landed, checked beforehand. */
+    releaseTag?: (ReleaseTag & { note: string | null }) | null;
 }
 
 /**
@@ -1021,6 +1035,16 @@ export async function executeExport(o: ExecuteOptions): Promise<ExportResult> {
 
         const processed = await buildHtmlPipeline(htmlContent, htmlFile, stylesheetPath, fm, coverPromise, fallbackFontsPromise, dependencies, o.now);
         await runExport(processed, { weasyprintPath: weasyprintPath!, htmlFile, pdfFile: outputFile, dpi, pdfVariant, mode: pdfMode, startMs, open });
+    }
+
+    // Between the date stamp and the release: this is the one moment the file on
+    // disk is the released revision, the text the outputs were made from. A run
+    // `--strict` refuses is not a release worth a tag, and stops here, before the
+    // document moves on to the next revision.
+    if (o.releaseTag && source) {
+        source.outputLanded();
+        assertNoWarnings(strict);
+        commitAndTag(o.releaseTag, source.content, o.releaseTag.note);
     }
 
     // Every output is on disk: the stamp if no output earned it yet, then the

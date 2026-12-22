@@ -47,6 +47,16 @@ A release rewrites the `Revision` and `Status` scalars only at the top level and
 
 Test it through the handle on temp files (`src/tests/source-writeback.test.ts`), never through its private helpers.
 
+## Release tag (`release-tag.ts`, `git.ts`)
+
+`--release --tag` commits the document and tags the commit. The write-back does not know about it; `executeExport` calls it between two of the write-back's events.
+
+- **After `outputLanded()`, before `allOutputsLanded()`.** In between, the file on disk is the released revision: stamped, and not yet moved on. `commitAndTag` compares the file with `source.content` first, so what is tagged is what was exported. The release note is not in the tagged copy, because the release edit writes it.
+- **`prepareReleaseTag` runs before the export** and makes every refusal (exit 2). Add a new reason there, never after the render.
+- **A failed commit or tag throws before the release is cut**, so the document stays released and the same command can be repeated. When `HEAD` already holds the released text, the tag goes there. `--strict` is judged before the commit for the same reason.
+- **`git commit --only`, then check the result.** Hooks run, as they should, and a hook can add a file. A commit that is not the document alone is moved back with `update-ref`, which compares the old value first.
+- **`git.ts` is how git is called**, here and for `--diff`: argument arrays, an environment without `GIT_DIR` and its relatives (a commit keeps the `GIT_AUTHOR_*` and `GIT_COMMITTER_*` variables), and here `--literal-pathspecs`. `yes()` takes exit 1 for a no and anything higher for a failure. That caught a real case: `check-ignore` exits 128 under `--literal-pathspecs`, which read as "not ignored".
+
 ## Release notes
 
 `--release-note <text>` sets the `Remarks` of the **outgoing** revision: the current last `Revisions` row, which describes the work being signed off and is the row the cover's revision table shows.

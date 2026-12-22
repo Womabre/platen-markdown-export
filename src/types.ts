@@ -375,6 +375,11 @@ export interface ParsedArgs {
      */
     release: boolean;
     /**
+     * `--tag`: with `--release`, commit the document as released and tag that
+     * commit (see release-tag.ts). A usage error without `--release`.
+     */
+    tag: boolean;
+    /**
      * `--no-revision-bump`: accepted and ignored. It suppressed the release
      * bump back when an ordinary export performed one; `--release` is now the
      * only thing that does, so there is nothing left to suppress. Kept so

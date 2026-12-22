@@ -58,6 +58,11 @@ export interface SourceDocument {
      * it is about to become agree. The original text under `--no-bump`.
      */
     readonly content: string;
+    /**
+     * The revision a release is about to sign off (the last `Revisions` row's),
+     * or null when no release was asked for or the document cannot have one.
+     */
+    readonly releasing: string | null;
     /** The first output is on disk: write the date stamp and TOC cleanup. Later calls do nothing. */
     outputLanded(): void;
     /** Every output is on disk: cut the release, if one was asked for and is possible. Runs `outputLanded()` first. */
@@ -378,6 +383,11 @@ function releaseRefusal(content: string): string | null {
     return null;
 }
 
+/** The revision a release signs off: the one on the last `Revisions` row. */
+function outgoingRevision(rows: readonly unknown[]): string {
+    return `${reader(rows.at(-1))('Revision') ?? ''}`;
+}
+
 /** A release, computed: the new content and what it did. */
 interface ReleaseEdit {
     content: string;
@@ -413,7 +423,7 @@ function releaseEdit(content: string, note: string | null, today: Date): Release
     if (!Array.isArray(rows) || rows.length === 0) return null;
 
     const last      = reader(rows.at(-1));
-    const from      = `${last('Revision') ?? ''}`;
+    const from      = outgoingRevision(rows);
     const to        = incrementRevision(from);
     const ownAuthor = reader(own('Document Info'))('Author') ?? own('Author');
     const author    = `${last('Author') ?? ''}` || (ownAuthor != null ? `${ownAuthor}` : '');
@@ -567,6 +577,8 @@ export function openSourceDocument(file: string, opts: SourceWriteBackOptions): 
 
     return {
         content: updated,
+        // `releaseRefusal` has already established that there is a last row.
+        releasing: release ? outgoingRevision(reader(frontMatter(original).attributes)('Revisions') as unknown[]) : null,
         outputLanded,
         allOutputsLanded,
         get written() { return written; },
