@@ -7,6 +7,7 @@ import { searchMetaTags, type SearchMetadata } from './metadata';
 import { readableTextOn } from './color';
 import type { Classification } from './types';
 import { attrOf, findTags, hasClass } from './attributes';
+import { AppendixLabels } from './appendices';
 import { APPROVALS_OPEN, APPROVALS_CLOSE, REGISTER_OPEN, REGISTER_CLOSE } from './front-blocks';
 
 // ── HTML template loader ──────────────────────────────────────────────────────
@@ -285,24 +286,43 @@ export function rebuildToc(htmlContent: string, maxDepth: number | null = null):
  * numbers flow into the TOC automatically and can never drift out of sync with
  * the body. The skip rules land in the same place as `rebuildToc`'s, by different
  * means: the leading title `<h1>` and the glossary's id-less headings are excluded
- * by the regex itself, leaving only the "Contents" heading to test for.
+ * here, leaving only the "Contents" heading to test for.
+ *
+ * A heading marked `{.appendix}` is lettered instead (appendices.ts), at any
+ * level, `<h1>` included: that is what an included document starts with. Letters
+ * do not depend on `Numbered Headings`; `numbered: false` gives a document its
+ * appendix labels and nothing else.
  */
-export function numberHeadings(htmlContent: string): string {
-    const counters = [0, 0, 0, 0, 0]; // h2…h6
+export function numberHeadings(
+    htmlContent: string,
+    { numbered = true, lang = 'en' }: { numbered?: boolean; lang?: string } = {},
+): string {
+    const counters   = [0, 0, 0, 0, 0]; // h2…h6
+    const appendices = new AppendixLabels(lang);
 
     return htmlContent.replace(
-        /<h([2-6])([^>]*\bid="[^"]*"[^>]*)>([\s\S]*?)<\/h\1>/g,
+        /<h([1-6])([^>]*\bid="[^"]*"[^>]*)>([\s\S]*?)<\/h\1>/g,
         (match, levelStr: string, attrs: string, inner: string) => {
             const level = parseInt(levelStr, 10);
 
             const text = inner.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
             if (TOC_LABEL_RE.test(text)) return match;
 
-            const idx = level - 2;
-            counters[idx]++;
-            for (let i = idx + 1; i < counters.length; i++) counters[i] = 0;
+            const appendix = appendices.next(level, `<h${level}${attrs}>`);
+            let number: string;
+            if (appendix) {
+                if (!appendix.marked && !numbered) return match;
+                // An exported page given as input carries its labels already.
+                if (inner.startsWith('<span class="heading-number">')) return match;
+                number = appendix.label;
+            } else {
+                if (!numbered || level === 1) return match;
+                const idx = level - 2;
+                counters[idx]++;
+                for (let i = idx + 1; i < counters.length; i++) counters[i] = 0;
+                number = counters.slice(0, idx + 1).join('.');
+            }
 
-            const number = counters.slice(0, idx + 1).join('.');
             // The space sits OUTSIDE the span deliberately: the TOC rebuild and
             // the running-header `string-set` both read heading text with tags
             // stripped, and a CSS margin would vanish there — leaving "1Alpha

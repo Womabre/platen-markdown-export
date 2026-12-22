@@ -37,6 +37,7 @@ import { FRONT_BLOCKS_CSS, hasFrontBlocks } from './front-blocks';
 import { lintRenderedHtml, type LintRule } from './lint';
 import { REDLINE_CSS } from './redline';
 import { findRefProblems, resolveNumberedRefs } from './numbered-refs';
+import { hasAppendices } from './appendices';
 import { CODE_TITLE_CSS, hasCodeTitles } from './code-titles';
 import { buildRedline, hasRedline, redlineOutputPath, type Redline } from './redline-run';
 import { prepareReleaseTag, commitAndTag, type ReleaseTag } from './release-tag';
@@ -218,9 +219,9 @@ export async function buildHtmlPipeline(
     htmlContent = await renderDrawioDiagrams(htmlContent, path.dirname(htmlFile), 'png', deps);
 
     // Before the TOC is rebuilt, so the numbers flow into it automatically.
-    if (numberedHeadings) {
+    if (numberedHeadings || hasAppendices(htmlContent)) {
         log('Numbering headings...');
-        htmlContent = numberHeadings(htmlContent);
+        htmlContent = numberHeadings(htmlContent, { numbered: numberedHeadings, lang: fm.lang });
     }
     htmlContent = resolveNumberedRefs(htmlContent);
 
@@ -325,9 +326,9 @@ export async function buildHtmlExportPipeline(
     log('Rendering draw.io diagrams (dual-theme SVG)...');
     htmlContent = await renderDrawioDiagrams(htmlContent, path.dirname(htmlFile), 'svg', deps);
 
-    if (numberedHeadings) {
+    if (numberedHeadings || hasAppendices(htmlContent)) {
         log('Numbering headings...');
-        htmlContent = numberHeadings(htmlContent);
+        htmlContent = numberHeadings(htmlContent, { numbered: numberedHeadings, lang: fm.lang });
     }
     htmlContent = resolveNumberedRefs(htmlContent);
 

@@ -15,6 +15,8 @@ export interface DocumentLabels {
     /** Headings of the optional caption indexes. */
     listOfTables:  string;
     listOfFigures: string;
+    /** Label of a heading marked `{.appendix}`: "<appendix> A.". */
+    appendix: string;
     /** Word before the page number of a `{.page-ref}` link: "(<pageRef> 12)". */
     pageRef: string;
     /** Heading and column headers of the `Approvals` sign-off table. */
@@ -45,6 +47,7 @@ const LABELS: Record<string, DocumentLabels> = {
         glossaryHeading: 'Abbreviations', glossaryAbbr: 'Abbreviation', glossaryDef: 'Description',
         table: 'Table', figure: 'Figure',
         listOfTables: 'List of Tables', listOfFigures: 'List of Figures',
+        appendix: 'Appendix',
         pageRef: 'page',
         approvalsHeading: 'Approval', approvalRole: 'Role', approvalName: 'Name', approvalDate: 'Date', approvalSignature: 'Signature',
         registerHeading: 'Document register', registerDocument: 'Document', registerRevision: 'Revision', registerStatus: 'Status', registerDate: 'Date',
@@ -55,6 +58,7 @@ const LABELS: Record<string, DocumentLabels> = {
         glossaryHeading: 'Afkortingen', glossaryAbbr: 'Afkorting', glossaryDef: 'Omschrijving',
         table: 'Tabel', figure: 'Figuur',
         listOfTables: 'Lijst van tabellen', listOfFigures: 'Lijst van figuren',
+        appendix: 'Bijlage',
         pageRef: 'blz.',
         approvalsHeading: 'Goedkeuring', approvalRole: 'Rol', approvalName: 'Naam', approvalDate: 'Datum', approvalSignature: 'Handtekening',
         registerHeading: 'Documentenoverzicht', registerDocument: 'Document', registerRevision: 'Revisie', registerStatus: 'Status', registerDate: 'Datum',
@@ -65,6 +69,7 @@ const LABELS: Record<string, DocumentLabels> = {
         glossaryHeading: 'Abkürzungen', glossaryAbbr: 'Abkürzung', glossaryDef: 'Beschreibung',
         table: 'Tabelle', figure: 'Abbildung',
         listOfTables: 'Tabellenverzeichnis', listOfFigures: 'Abbildungsverzeichnis',
+        appendix: 'Anhang',
         pageRef: 'S.',
         approvalsHeading: 'Freigabe', approvalRole: 'Rolle', approvalName: 'Name', approvalDate: 'Datum', approvalSignature: 'Unterschrift',
         registerHeading: 'Dokumentenverzeichnis', registerDocument: 'Dokument', registerRevision: 'Revision', registerStatus: 'Status', registerDate: 'Datum',
@@ -75,6 +80,7 @@ const LABELS: Record<string, DocumentLabels> = {
         glossaryHeading: 'Abréviations', glossaryAbbr: 'Abréviation', glossaryDef: 'Description',
         table: 'Tableau', figure: 'Figure',
         listOfTables: 'Liste des tableaux', listOfFigures: 'Liste des figures',
+        appendix: 'Annexe',
         pageRef: 'p.',
         approvalsHeading: 'Approbation', approvalRole: 'Rôle', approvalName: 'Nom', approvalDate: 'Date', approvalSignature: 'Signature',
         registerHeading: 'Registre des documents', registerDocument: 'Document', registerRevision: 'Révision', registerStatus: 'Statut', registerDate: 'Date',
@@ -85,6 +91,7 @@ const LABELS: Record<string, DocumentLabels> = {
         glossaryHeading: 'Abreviaturas', glossaryAbbr: 'Abreviatura', glossaryDef: 'Descripción',
         table: 'Tabla', figure: 'Figura',
         listOfTables: 'Índice de tablas', listOfFigures: 'Índice de figuras',
+        appendix: 'Anexo',
         pageRef: 'pág.',
         approvalsHeading: 'Aprobación', approvalRole: 'Función', approvalName: 'Nombre', approvalDate: 'Fecha', approvalSignature: 'Firma',
         registerHeading: 'Registro de documentos', registerDocument: 'Documento', registerRevision: 'Revisión', registerStatus: 'Estado', registerDate: 'Fecha',
