@@ -318,6 +318,10 @@ export interface FrontmatterData {
     reviewDate: string | null;
     /** The `Uncontrolled Copy` margin line: true for the standard phrase, or the document's own. PDF only. */
     uncontrolledCopy: true | string | null;
+    /** `Keywords`, for the PDF's document information and the HTML's meta tag. */
+    keywords: string[];
+    /** `Subject`, for the same two places. */
+    subject: string | null;
 }
 
 /**

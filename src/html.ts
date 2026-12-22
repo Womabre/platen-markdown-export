@@ -3,6 +3,7 @@ import { ALERT_COLORS } from './config';
 import { log } from './logger';
 import { escHtml } from './frontmatter';
 import { literal } from './strings';
+import { searchMetaTags, type SearchMetadata } from './metadata';
 import { readableTextOn } from './color';
 import type { Classification } from './types';
 import { APPROVALS_OPEN, APPROVALS_CLOSE, REGISTER_OPEN, REGISTER_CLOSE } from './front-blocks';
@@ -46,7 +47,8 @@ export function loadHtmlTemplate(filePath: string, tokens: Record<string, string
 // ── Document metadata ─────────────────────────────────────────────────────────
 
 /**
- * Puts the document's own title and author into `<head>`.
+ * Puts the document's own title and author into `<head>`, and its keywords and
+ * subject (metadata.ts).
  *
  * Nothing emitted either, so the exported PDF had no `/Title` and no `/Author`
  * at all — WeasyPrint fell back to the first `<h1>` it found. That is right only
@@ -69,7 +71,7 @@ export function loadHtmlTemplate(filePath: string, tokens: Record<string, string
  */
 export function injectDocumentMetadata(
     html: string,
-    meta: { title?: string | null; author?: string | null },
+    meta: { title?: string | null; author?: string | null } & SearchMetadata,
 ): string {
     const additions: string[] = [];
 
@@ -79,11 +81,13 @@ export function injectDocumentMetadata(
     if (meta.author && !/<meta[^>]+\bname=["']?author["'\s>]/i.test(html))
         additions.push(`<meta name="author" content="${escHtml(meta.author)}">`);
 
+    additions.push(...searchMetaTags(html, meta));
+
     if (additions.length === 0) return html;
 
     // A function replacement, so a `$&` in a title cannot expand against the match.
     const withMeta = html.replace(/<head[^>]*>/i, m => `${m}\n${additions.join('\n')}`);
-    if (withMeta === html) log('WARNING: Document has no <head> — title and author metadata not set');
+    if (withMeta === html) log('WARNING: Document has no <head> — title, author and other metadata not set');
     return withMeta;
 }
 

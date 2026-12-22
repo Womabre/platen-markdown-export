@@ -9,6 +9,30 @@
       "description": "Document title. Text after a spaced \" — \" or \": \" becomes the cover subtitle.",
       "type": "string"
     },
+    "Subject": {
+      "description": "What the document is about, in one line: the PDF's Subject and the HTML description.",
+      "type": [
+        "string",
+        "number"
+      ]
+    },
+    "Keywords": {
+      "description": "Search words, as a list or a comma-separated string: the PDF's Keywords and the HTML keywords.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": [
+              "string",
+              "number"
+            ]
+          }
+        }
+      ]
+    },
     "Document Info": {
       "description": "Labelled rows rendered on the cover. Author, Date, Revision and Status are also read by the exporter; any other label is shown as written.",
       "type": "object",

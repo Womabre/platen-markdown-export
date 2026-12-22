@@ -49,6 +49,10 @@ export const FRONTMATTER_KEYS: readonly FrontmatterKeySpec[] = [
     // ── Identity and revision ────────────────────────────────────────────────
     { key: 'Title', schema: str,
       description: 'Document title. Text after a spaced " — " or ": " becomes the cover subtitle.' },
+    { key: 'Subject', schema: scalar,
+      description: "What the document is about, in one line: the PDF's Subject and the HTML description." },
+    { key: 'Keywords', schema: { anyOf: [str, { type: 'array', items: scalar }] },
+      description: "Search words, as a list or a comma-separated string: the PDF's Keywords and the HTML keywords." },
     { key: 'Document Info', schema: {
           type: 'object',
           properties: {

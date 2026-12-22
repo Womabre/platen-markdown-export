@@ -202,7 +202,7 @@ export async function buildHtmlPipeline(
 
     // Before anything else touches <head>: the document's own title and author,
     // which are what WeasyPrint writes into the PDF's /Title and /Author.
-    htmlContent = injectDocumentMetadata(htmlContent, { title, author });
+    htmlContent = injectDocumentMetadata(htmlContent, { title, author, keywords: fm.keywords, subject: fm.subject });
     htmlContent = injectCodeFontDefaults(htmlContent);
 
     log('Rendering draw.io diagrams (PNG)...');
@@ -308,7 +308,7 @@ export async function buildHtmlExportPipeline(
             numberedHeadings, codeLineNumbers, copyButtons,
             classification, coverTitleColor } = fm;
 
-    htmlContent = injectDocumentMetadata(htmlContent, { title, author: fm.author });
+    htmlContent = injectDocumentMetadata(htmlContent, { title, author: fm.author, keywords: fm.keywords, subject: fm.subject });
 
     log('Rendering draw.io diagrams (dual-theme SVG)...');
     htmlContent = await renderDrawioDiagrams(htmlContent, path.dirname(htmlFile), 'svg', deps);

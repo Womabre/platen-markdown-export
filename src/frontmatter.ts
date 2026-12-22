@@ -202,6 +202,37 @@ function parseApprovals(raw: unknown): ApprovalEntry[] {
         .filter(a => a.role || a.name || a.date);
 }
 
+/** Whether a YAML value is something to print: not a list, a mapping or a boolean. */
+function isText(raw: unknown): raw is string | number | Date {
+    return typeof raw === 'string' || typeof raw === 'number' || raw instanceof Date;
+}
+
+/**
+ * `Keywords`: a list or a comma-separated string. An entry is split at its
+ * commas too, because a PDF's keywords are one comma-separated string.
+ */
+function parseKeywords(raw: unknown): string[] {
+    if (raw == null || raw === '') return [];
+    const entries = (Array.isArray(raw) ? raw : [raw]).filter(v => v != null);
+    const texts = entries.filter(isText);
+    if (texts.length !== entries.length)
+        log('WARNING: Keywords must be a list or a comma-separated string; ignoring what is neither');
+    const words = texts.flatMap(v => scalarText(v).split(','))
+        .map(w => w.replace(/\s+/g, ' ').trim())
+        .filter(Boolean);
+    return [...new Set(words)];
+}
+
+/** `Subject`: one line of text, or null. */
+function parseSubject(raw: unknown): string | null {
+    if (raw == null) return null;
+    if (!isText(raw)) {
+        log('WARNING: Subject must be one line of text; ignoring');
+        return null;
+    }
+    return scalarText(raw).replace(/\s+/g, ' ').trim() || null;
+}
+
 /**
  * `Uncontrolled Copy`: true for the standard phrase of the document's language,
  * any other text as the phrase itself, null when off.
@@ -525,7 +556,7 @@ export function extractFrontmatter(
         orientation: 'portrait',
         coverPage: true, footerLogo: null, coverSlogan: null,
         coverAddress: null, coverFooterLogo: null, coverTitleColor: null,
-        reviewDate: null, uncontrolledCopy: null,
+        reviewDate: null, uncontrolledCopy: null, keywords: [], subject: null,
     };
 
     if (!markdownFile) return empty;
@@ -668,6 +699,8 @@ export function extractFrontmatter(
         })(),
         reviewDate:       parseReviewDate(at('Review Date'), yaml),
         uncontrolledCopy: parseUncontrolledCopy(at('Uncontrolled Copy')),
+        keywords:         parseKeywords(at('Keywords')),
+        subject:          parseSubject(at('Subject')),
     };
 }
 
