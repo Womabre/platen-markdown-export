@@ -165,6 +165,9 @@ const ANCHORED_SRC_RE = /^(?:https?:|data:|\/|[a-z]:[\\/])/i;
  * `src`, resolved against the wrong directory, and was reported missing.
  */
 export function rewriteRelativeImagePaths(body: string, fromDir: string): string {
+    // Nothing to rewrite, so no reason to ask where the fences are. This runs
+    // once per include level over everything below it.
+    if (!/!\[|<img/i.test(body)) return body;
     return outsideFences(body, text => text
         .replace(
             /!\[([^\]]*)\]\(([^)]+)\)/g,
@@ -215,10 +218,29 @@ const MAX_INCLUDE_DEPTH = 16;
  * Applies `transform` to every part of `body` that lies outside a fenced code
  * block, and passes the fenced parts through untouched.
  *
- * Line-based and CommonMark-shaped: a fence opens on a line indented at most
- * three spaces with three or more backticks or tildes, and closes on a line of
- * the same character, at least as long, with nothing after it but whitespace.
- * An unclosed fence runs to the end of the text, as it does in markdown-it.
+ * Two things decide what a fence is, in this order:
+ *
+ * 1. The Markdown parser. A fence nested in a list item, an admonition or a
+ *    block quote is a fence wherever its container puts it: four columns in
+ *    under `10. `, on the marker line as `` - ``` ``, ended by the end of its
+ *    list item with no closing line at all. Only the block parser knows that,
+ *    so it is asked (`fenceLines`). A line scan was the only check until
+ *    1.8.1 and saw none of these: a directive in such a fence was expanded,
+ *    and a fence opened on a marker line left the scan thinking its closer
+ *    opened a new one, which switched off every directive after it.
+ * 2. A line scan, for the lines the parser did not claim. It is the rule this
+ *    function always had: a fence opens on a line indented at most three
+ *    spaces with three or more backticks or tildes, and closes on a line of
+ *    the same character, at least as long, with nothing after it but
+ *    whitespace; unclosed, it runs to the end of the text or to the parser's
+ *    next fence. It is kept because it also covers what the parser does not
+ *    call a fence, such as one written inside an HTML block with no blank
+ *    line, which this function has always left alone.
+ *
+ * Indented code (four columns, no fence) is not covered by either, as before.
+ * Neither is a file whose only line ending is a lone `\r`: this function sees
+ * it as one line, as it always did.
+ *
  * Segments are cut at line boundaries, so `^`/`$` with the `m` flag keep
  * meaning "start/end of a line" inside `transform`.
  *
@@ -228,6 +250,7 @@ const MAX_INCLUDE_DEPTH = 16;
  */
 export function outsideFences(body: string, transform: (text: string) => string): string {
     const lines = body.split('\n');
+    const parsed = fenceLines(body, lines.length);
     const out: string[] = [];
     let plain: string[] = [];
     let fence: { char: string; len: number } | null = null;
@@ -237,14 +260,27 @@ export function outsideFences(body: string, transform: (text: string) => string)
         plain = [];
     };
 
-    for (const line of lines) {
+    lines.forEach((line, i) => {
+        // The parser's fence, passed through. The scan below does not look at
+        // these lines, so a marker it would misread cannot change its state.
+        // Whatever the scan had open ends here: it opened on a marker inside
+        // something the parser does not call a fence (an HTML block, a
+        // comment, a formula), and a real fence cannot start inside that. The
+        // scan used to be closed by this fence's own closing line, which it no
+        // longer sees; left open, it switched off every directive below.
+        if (parsed[i]) {
+            flushPlain();
+            out.push(line);
+            fence = null;
+            return;
+        }
         if (fence) {
             out.push(line);
             // `\r` too: a CRLF file split on `\n` keeps it, and a fence that
             // never closed would silently disable every include after it.
             const close = /^ {0,3}(`{3,}|~{3,})[ \t\r]*$/.exec(line);
             if (close && close[1][0] === fence.char && close[1].length >= fence.len) fence = null;
-            continue;
+            return;
         }
         const open = /^ {0,3}(`{3,}|~{3,})/.exec(line);
         // A backtick fence's info string may not contain a backtick (CommonMark 4.5).
@@ -252,12 +288,80 @@ export function outsideFences(body: string, transform: (text: string) => string)
             flushPlain();
             out.push(line);
             fence = { char: open[1][0], len: open[1].length };
-            continue;
+            return;
         }
         plain.push(line);
-    }
+    });
     flushPlain();
     return out.join('\n');
+}
+
+/**
+ * The block parser `fenceLines` asks, built once.
+ *
+ * It carries every block rule of the rendering parser (`buildRenderingParser`),
+ * in the same order: block math, footnote and abbreviation definitions,
+ * definition lists, both admonition spellings and the layout containers. Any of
+ * them can decide whether the lines that follow are a fence: an abbreviation
+ * definition ends a paragraph, so what comes after it indented is code and not
+ * a lazy continuation. A block rule added to the rendering parser belongs here
+ * too, and a test compares the two lists (`parserBlockRules`). Inline and core
+ * plugins (anchors, attributes, alerts, typography) cannot move a fence and are
+ * left out, which also keeps this synchronous: `alerts` is an ESM import.
+ */
+let structureParser: MarkdownIt.MarkdownIt | null = null;
+
+function blockStructureParser(): MarkdownIt.MarkdownIt {
+    if (structureParser) return structureParser;
+    const md = new MarkdownIt({ html: true })
+        .use(compat(katex), {})
+        .use(compat(footnote))
+        .use(compat(abbr))
+        .use(compat(deflist))
+        .use(mkdocsAdmonitions);
+    registerLayoutContainers(md);
+    for (const t of CONTAINER_TYPES) md.use(container, t, containerConfig(t));
+    structureParser = md;
+    return md;
+}
+
+/**
+ * The block rules of the two parsers, by name and in the order they run. For
+ * the test that keeps them the same: they are two hand-written plugin lists,
+ * and the first version of the second one had already lost a rule.
+ */
+export async function parserBlockRules(): Promise<{ rendering: string[]; structure: string[] }> {
+    // markdown-it keeps the names only on its internal rule list.
+    type Ruler = { __rules__: Array<{ name: string; enabled: boolean }> };
+    const names = (md: MarkdownIt.MarkdownIt): string[] =>
+        (md.block.ruler as unknown as Ruler).__rules__.filter(r => r.enabled).map(r => r.name);
+    return { rendering: names(await buildRenderingParser(false)), structure: names(blockStructureParser()) };
+}
+
+/**
+ * Which lines of `body` belong to a fenced code block, as the block parser sees
+ * it: the opening line, the code, and the closing line when there is one.
+ *
+ * Only the block rules run, so no inline rule, highlighter or renderer is
+ * involved. The line numbers must be those of `split('\n')`, so a CRLF loses
+ * its `\r` and a lone `\r`, which markdown-it would turn into a line break,
+ * becomes a space. That keeps the count right and nothing more: a file that
+ * ends its lines with a lone `\r` is one line to `outsideFences`, and no fence
+ * in it is found.
+ */
+function fenceLines(body: string, lineCount: number): boolean[] {
+    const inFence = new Array<boolean>(lineCount).fill(false);
+    // No fence without three of one marker: most included fragments stop here.
+    if (!/`{3}|~{3}/.test(body)) return inFence;
+
+    const md = blockStructureParser();
+    const tokens: ReturnType<MarkdownIt.MarkdownIt['parse']> = [];
+    md.block.parse(body.replace(/\r\n/g, '\n').replace(/\r/g, ' '), md, {}, tokens);
+    for (const token of tokens) {
+        if (token.type !== 'fence' || !token.map) continue;
+        for (let i = token.map[0]; i < token.map[1] && i < lineCount; i++) inFence[i] = true;
+    }
+    return inFence;
 }
 
 /**
@@ -305,6 +409,7 @@ export function resolveIncludes(
         log(`WARNING: Include nesting deeper than ${MAX_INCLUDE_DEPTH} levels — not expanding further`);
         return body;
     }
+    if (!/\[!include\]/i.test(body)) return body;
     return outsideFences(body, text => text.replace(
         /^[ \t]*\[!include\]\(([^)#"']+?)(#L\d+(?:-L?\d+)?)?(?:[ \t]+["']([^"']*)["'])?\)[ \t]*$/gim,
         (_match, filePath: string, fragment: string | undefined, langOverride: string | undefined) => {
@@ -517,59 +622,16 @@ export function cleanTocAttrs(body: string): string {
 }
 
 /**
- * Renders a Markdown document to the HTML the pipelines start from.
+ * The parser that renders a document.
  *
- * @param mdFile      The document, used for include resolution and messages.
- * @param source      Its content, when the caller already has it. `main()` does:
- *                    its source write-back reads the file once (see
- *                    source-writeback.ts), and passing that content back means
- *                    the document is read once per run instead of three times
- *                    (here, in the write-back, and again in `extractFrontmatter`).
- *                    It also means the render sees exactly the bytes that will
- *                    be written to disk rather than the pre-stamp file.
- * @param frontmatter Its parsed frontmatter, likewise — `main()` has already
- *                    built it, and reparsing produced a second copy that could
- *                    in principle disagree with the one steering the export.
+ * A function of its own so its block rules can be compared with those of
+ * `blockStructureParser`, which decides where a fence is before this one runs
+ * (`parserBlockRules`). The two must agree on every rule that starts a block.
+ *
+ * @param trademarkSymbols The `Trademark Symbols` key: off keeps `(c)`, `(tm)`
+ *                         and `(r)` as typed.
  */
-export async function convertMarkdownToHtml(
-    mdFile: string,
-    source?: string,
-    frontmatter?: FrontmatterData,
-    deps?: Set<string>,
-): Promise<string> {
-    const raw = source ?? fs.readFileSync(mdFile, 'utf8');
-    const { body: rawBody } = frontMatter(raw);
-    const fm = frontmatter ?? extractFrontmatter(mdFile, raw);
-    // `extractFrontmatter` already applies the `Lang` key's default.
-    const lang = fm.lang;
-
-    // Includes are resolved first so variable substitution reaches included
-    // files too.
-    const documents: IncludedDocument[] = [];
-    let body = resolveIncludes(rawBody, path.dirname(mdFile), new Set(), 0, deps, documents);
-    if (Object.keys(fm.variables).length) body = applyVariables(body, fm.variables);
-
-    // After the variables, so what the frontmatter says about a signature is
-    // shown as written and never read as a placeholder.
-    const frontBlocks: string[] = [];
-    const approvals = buildApprovalsBlock(fm.approvals, lang);
-    for (const warning of approvalWarnings(fm.approvals, fm.status)) log(warning);
-    let placedByDirective = false;
-    body = outsideFences(body, text => text.replace(new RegExp(APPROVALS_DIRECTIVE.source, 'gim'), () => {
-        placedByDirective = true;
-        return approvals;
-    }));
-    if (placedByDirective && !approvals) {
-        log('WARNING: [!approvals] has nothing to show: the frontmatter has no Approvals');
-    }
-    if (approvals && !placedByDirective) frontBlocks.push(`${APPROVALS_OPEN}${approvals}${APPROVALS_CLOSE}`);
-
-    if (fm.documentRegister) {
-        const register = buildRegisterBlock(documents, lang);
-        if (register) frontBlocks.push(`${REGISTER_OPEN}${register}${REGISTER_CLOSE}`);
-        else log('WARNING: Document Register has nothing to list: no document is included whole');
-    }
-
+async function buildRenderingParser(trademarkSymbols: boolean): Promise<MarkdownIt.MarkdownIt> {
     // These two ship ESM-only (no CJS build) in their current majors. A plain
     // `import` would down-level to `require()` under our CommonJS output and
     // throw ERR_REQUIRE_ESM on Node < 22; a real dynamic `import()` — which
@@ -643,7 +705,7 @@ export async function convertMarkdownToHtml(
         .use(taskLists)
         .use(mkdocsAdmonitions);
 
-    if (!fm.trademarkSymbols) {
+    if (!trademarkSymbols) {
         md.core.ruler.at('replacements', replaceRareTypography);
     }
 
@@ -654,6 +716,67 @@ export async function convertMarkdownToHtml(
     for (const t of CONTAINER_TYPES) {
         md.use(container, t, containerConfig(t));
     }
+
+    return md;
+}
+
+/**
+ * Renders a Markdown document to the HTML the pipelines start from.
+ *
+ * @param mdFile      The document, used for include resolution and messages.
+ * @param source      Its content, when the caller already has it. `main()` does:
+ *                    its source write-back reads the file once (see
+ *                    source-writeback.ts), and passing that content back means
+ *                    the document is read once per run instead of three times
+ *                    (here, in the write-back, and again in `extractFrontmatter`).
+ *                    It also means the render sees exactly the bytes that will
+ *                    be written to disk rather than the pre-stamp file.
+ * @param frontmatter Its parsed frontmatter, likewise — `main()` has already
+ *                    built it, and reparsing produced a second copy that could
+ *                    in principle disagree with the one steering the export.
+ */
+export async function convertMarkdownToHtml(
+    mdFile: string,
+    source?: string,
+    frontmatter?: FrontmatterData,
+    deps?: Set<string>,
+): Promise<string> {
+    const raw = source ?? fs.readFileSync(mdFile, 'utf8');
+    const { body: rawBody } = frontMatter(raw);
+    const fm = frontmatter ?? extractFrontmatter(mdFile, raw);
+    // `extractFrontmatter` already applies the `Lang` key's default.
+    const lang = fm.lang;
+
+    // Includes are resolved first so variable substitution reaches included
+    // files too.
+    const documents: IncludedDocument[] = [];
+    let body = resolveIncludes(rawBody, path.dirname(mdFile), new Set(), 0, deps, documents);
+    if (Object.keys(fm.variables).length) body = applyVariables(body, fm.variables);
+
+    // After the variables, so what the frontmatter says about a signature is
+    // shown as written and never read as a placeholder.
+    const frontBlocks: string[] = [];
+    const approvals = buildApprovalsBlock(fm.approvals, lang);
+    for (const warning of approvalWarnings(fm.approvals, fm.status)) log(warning);
+    let placedByDirective = false;
+    if (APPROVALS_DIRECTIVE.test(body)) {
+        body = outsideFences(body, text => text.replace(new RegExp(APPROVALS_DIRECTIVE.source, 'gim'), () => {
+            placedByDirective = true;
+            return approvals;
+        }));
+    }
+    if (placedByDirective && !approvals) {
+        log('WARNING: [!approvals] has nothing to show: the frontmatter has no Approvals');
+    }
+    if (approvals && !placedByDirective) frontBlocks.push(`${APPROVALS_OPEN}${approvals}${APPROVALS_CLOSE}`);
+
+    if (fm.documentRegister) {
+        const register = buildRegisterBlock(documents, lang);
+        if (register) frontBlocks.push(`${REGISTER_OPEN}${register}${REGISTER_CLOSE}`);
+        else log('WARNING: Document Register has nothing to list: no document is included whole');
+    }
+
+    const md = await buildRenderingParser(fm.trademarkSymbols);
 
     // In front of the content, where they stay in a document with no table of
     // contents; with one, `placeFrontBlocks` moves each to its side of it.

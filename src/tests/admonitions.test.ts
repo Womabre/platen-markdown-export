@@ -129,6 +129,26 @@ describe('mkdocsAdmonitions', () => {
         assert.ok(out.includes('Para one.'));
         assert.ok(out.includes('Para two.'));
     });
+
+    // The body is parsed as a text of its own. Its tokens used to keep the
+    // body's line numbers, so a fence on document line 5 said it was on line 1.
+    it('numbers the lines of its body from the top of the document', () => {
+        const md = makeMd();
+        const src = '# Title\n\nIntro.\n\n!!! note\n    Para.\n\n    ```md\n    code\n    ```\n\nAfter.\n';
+        const tokens = md.parse(src, {});
+        const mapOf = (type: string, nth = 0) => tokens.filter(t => t.type === type)[nth]?.map;
+        assert.deepEqual(mapOf('admonition_open'), [4, 10]);
+        assert.deepEqual(mapOf('paragraph_open', 1), [5, 6], 'the paragraph inside the admonition');
+        assert.deepEqual(mapOf('fence'), [7, 10]);
+        assert.deepEqual(mapOf('paragraph_open', 2), [11, 12], 'the paragraph after it');
+    });
+
+    it('numbers the lines of a nested admonition from the top of the document too', () => {
+        const md = makeMd();
+        const src = 'Intro.\n\n!!! note\n    Outer.\n\n    !!! tip\n        ```md\n        code\n        ```\n';
+        const fence = md.parse(src, {}).find(t => t.type === 'fence');
+        assert.deepEqual(fence?.map, [6, 9]);
+    });
 });
 
 // ── registerAdmonitionRenderers ───────────────────────────────────────────────

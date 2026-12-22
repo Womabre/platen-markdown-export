@@ -7,6 +7,7 @@ import {
     hideFrontmatterTable, buildGlossary, stripMarkdownToc,
     cleanTocAttrs, rewriteRelativeImagePaths, resolveIncludes,
     parseLineRange, sliceLines, convertMarkdownToHtml, documentUsesKatex, stripFencedCode,
+    parserBlockRules,
 } from '../markdown';
 import { extractFrontmatter } from '../frontmatter';
 import { applyVariables, wrapCodeLines, applyCaptions } from '../markdown-extras';
@@ -497,6 +498,148 @@ describe('resolveIncludes — fenced code is left alone', () => {
     it('does not mistake inline backticks for a fence opener', () => {
         const out = resolveIncludes('``` not a fence ` here\n[!include](b.md)\n', dir);
         assert.match(out, /SPLICED/);
+    });
+});
+
+// A fence nested in a list item or an admonition sits four or more columns in,
+// where a line scan that follows CommonMark's top-level rule cannot see it. The
+// directive inside was expanded: the file landed in the middle of the example.
+describe('resolveIncludes — a nested fence is still a fence', () => {
+    let dir: string;
+    before(() => {
+        dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inc-nested-'));
+        fs.writeFileSync(path.join(dir, 'b.md'), 'SPLICED\n');
+    });
+    after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    const untouched: Array<[string, string]> = [
+        ['in a list item whose content starts four columns in',
+            '10. step\n\n    ```md\n    [!include](b.md)\n    ```\n'],
+        ['in a nested list',
+            '- a\n  - b\n\n    ```md\n    [!include](b.md)\n    ```\n'],
+        ['in a list nested three deep',
+            '- a\n  - b\n    - c\n\n      ```md\n      [!include](b.md)\n      ```\n'],
+        ['that opens on the list marker line',
+            '- ```md\n  [!include](b.md)\n  ```\n'],
+        ['in an indented admonition',
+            '!!! note\n    ```md\n    [!include](b.md)\n    ```\n'],
+        // Further down, so the fence's line number is not also its place in
+        // the admonition body: the parser used to report the latter.
+        ['in an indented admonition further down the document',
+            '# Title\n\nIntro.\n\n!!! note\n    Para.\n\n    ```md\n    [!include](b.md)\n    ```\n'],
+        ['in an admonition nested in an admonition',
+            'Intro.\n\n!!! note\n    Outer.\n\n    !!! tip\n        ```md\n        [!include](b.md)\n        ```\n'],
+        ['in a list inside a fenced admonition',
+            '::: warning\n1. step\n\n    ~~~md\n    [!include](b.md)\n    ~~~\n:::\n'],
+        ['in a definition',
+            'Term\n:   Definition:\n\n    ```md\n    [!include](b.md)\n    ```\n'],
+        ['in a footnote',
+            'Text.[^1]\n\n[^1]: A note:\n\n    ```md\n    [!include](b.md)\n    ```\n'],
+        ['in a list inside a column',
+            ':::: columns\n::: column\n1. left\n\n    ```md\n    [!include](b.md)\n    ```\n:::\n::::\n'],
+        ['in a block quote inside a list',
+            '1. step\n\n    > ```md\n    > [!include](b.md)\n    > ```\n'],
+        ['in a nested list of a CRLF document',
+            '10. step\r\n\r\n    ```md\r\n    [!include](b.md)\r\n    ```\r\n'],
+        ['whose closer is indented further than its opener',
+            '- a\n\n   ```md\n   [!include](b.md)\n     ```\n'],
+    ];
+    for (const [where, src] of untouched) {
+        it(`does not expand a directive inside a fence ${where}`, () => {
+            assert.equal(resolveIncludes(src, dir), src);
+        });
+    }
+
+    it('expands a directive after a fence that opened on the list marker line', () => {
+        const out = resolveIncludes('- ```md\n  [!include](b.md)\n  ```\n\n[!include](b.md)\n', dir);
+        assert.equal(out.match(/SPLICED/g)?.length, 1);
+        assert.match(out, /^- ```md\n  \[!include\]\(b\.md\)\n  ```\n/);
+    });
+
+    it('expands a directive after a fence that ended with its list item, unclosed', () => {
+        const out = resolveIncludes('- item\n\n  ```\n  code\n\n[!include](b.md)\n', dir);
+        assert.equal(out.match(/SPLICED/g)?.length, 1);
+    });
+
+    it('expands a directive that follows an admonition holding a fence', () => {
+        const out = resolveIncludes(
+            '# Title\n\n!!! note\n    ```md\n    [!include](b.md)\n    ```\n\n[!include](b.md)\n', dir);
+        assert.equal(out.match(/SPLICED/g)?.length, 1);
+        assert.ok(out.startsWith('# Title\n\n!!! note\n    ```md\n    [!include](b.md)\n    ```\n\n'),
+            `the admonition is left as written: ${out}`);
+        assert.ok(out.indexOf('SPLICED') > out.indexOf('    ```\n\n'), 'the one after it is the one expanded');
+    });
+
+    it('still expands a directive in a list item that is not inside a fence', () => {
+        assert.match(resolveIncludes('- item\n\n  [!include](b.md)\n', dir), /SPLICED/);
+    });
+
+    it('still expands an indented directive that is in no fence, as it did before', () => {
+        assert.match(resolveIncludes('text\n\n    [!include](b.md)\n', dir), /SPLICED/);
+    });
+
+    it('still leaves a fence inside an HTML block alone, as it did before', () => {
+        const src = '<details>\n```md\n[!include](b.md)\n```\n</details>\n';
+        assert.equal(resolveIncludes(src, dir), src);
+    });
+
+    // A ``` the parser does not call a fence (in an HTML block, a comment, a
+    // script, a formula) opens the line scan. The real fence after it used to
+    // close the scan with its own closing line; the scan no longer sees that
+    // line, so it has to end where the parser's fence begins.
+    const stillLive: Array<[string, string]> = [
+        ['an HTML block', '<pre>\n```\n</pre>\n\n```js\nx\n```\n\n[!include](b.md)\n'],
+        ['an HTML comment', '<!--\n```\n-->\n\n```bash\necho hi\n```\n\n[!include](b.md)\n'],
+        ['a script', '<script>\nconst s = "\n```\n";\n</script>\n\n```bash\necho hi\n```\n\n[!include](b.md)\n'],
+        ['a formula', '$$\n```\n$$\n\n```bash\necho hi\n```\n\n[!include](b.md)\n'],
+    ];
+    for (const [what, src] of stillLive) {
+        it(`expands a directive after a real fence that follows a stray marker in ${what}`, () => {
+            assert.equal(resolveIncludes(src, dir).match(/SPLICED/g)?.length, 1);
+        });
+    }
+
+    it('does not expand a directive in a commented-out fence after such a pair', () => {
+        const src = '<!--\n```\n-->\n\n```js\nx\n```\n\n<!--\n```\n[!include](b.md)\n```\n-->\n';
+        assert.equal(resolveIncludes(src, dir), src);
+    });
+
+    // An abbreviation definition ends the paragraph, so the indented lines
+    // after it are indented code to the renderer, not a fence in the list item.
+    it('agrees with the renderer about what follows an abbreviation definition', () => {
+        const out = resolveIncludes('- a\n*[X]: y\n    ```\n    [!include](b.md)\n    ```\n', dir);
+        assert.match(out, /SPLICED/, 'indented code is treated as before');
+    });
+
+    it('asks a parser with the same block rules as the one that renders', async () => {
+        const { rendering, structure } = await parserBlockRules();
+        assert.ok(rendering.includes('fence') && rendering.includes('mkdocs_admonition'), rendering.join(','));
+        assert.deepEqual(structure, rendering);
+    });
+
+    it('leaves image syntax inside a nested fence alone', () => {
+        const src = '10. step\n\n    ```md\n    ![a](x.png)\n    ```\n';
+        assert.equal(rewriteRelativeImagePaths(src, '/base'), src);
+    });
+
+    it('renders the directive as code, and the file is not read into the page', async () => {
+        const file = path.join(dir, 'doc.md');
+        const source = '---\nTitle: N\n---\n\n10. Write the directive:\n\n    ```md\n    [!include](b.md)\n    ```\n';
+        const html = await convertMarkdownToHtml(file, source);
+        assert.ok(!html.includes('SPLICED'), 'the included file must not be in the page');
+        // The highlighter wraps the parts of the line in spans.
+        const code = (/<pre[\s\S]*?<\/pre>/.exec(html)?.[0] ?? '').replace(/<[^>]+>/g, '');
+        assert.match(code, /\[!include\]\(b\.md\)/);
+    });
+
+    it('shows [!approvals] inside a nested fence instead of placing the table there', async () => {
+        const file = path.join(dir, 'approvals.md');
+        const source = '---\nTitle: N\nApprovals:\n    - { role: Reviewed, name: A. Person }\n---\n\n'
+            + '10. Write the directive:\n\n    ```md\n    [!approvals]\n    ```\n';
+        const html = await convertMarkdownToHtml(file, source);
+        const pre = /<pre[\s\S]*?<\/pre>/.exec(html)?.[0] ?? '';
+        assert.match(pre.replace(/<[^>]+>/g, ''), /\[!approvals\]/, 'the directive is shown as written');
+        assert.ok(!pre.includes('A. Person'), 'the sign-off table must not be inside the code block');
     });
 });
 

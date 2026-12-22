@@ -225,7 +225,17 @@ function mkdocsAdmonitionRule(
             [],
         );
         state.md.block.parse(bodyState.src, state.md, state.env, bodyState.tokens);
-        for (const t of bodyState.tokens) state.tokens.push(t);
+        // The body was parsed as a text of its own, so its tokens count lines
+        // from the body's first line. Every other token counts from the top of
+        // the document, and `outsideFences` (markdown.ts) relies on that to
+        // know which lines are a fence. Body line k is document line
+        // `startLine + 1 + k`; a nested admonition has already shifted its own
+        // body the same way.
+        const firstBodyLine = startLine + 1;
+        for (const t of bodyState.tokens) {
+            if (t.map) t.map = [t.map[0] + firstBodyLine, t.map[1] + firstBodyLine];
+            state.tokens.push(t);
+        }
     }
 
     // Emit close token

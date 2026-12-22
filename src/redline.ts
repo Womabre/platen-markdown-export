@@ -1263,9 +1263,11 @@ function headingText(body: readonly string[]): string[] {
 /**
  * A line the pipeline would act on before Markdown is parsed, wherever it
  * stands: `[!include](…)`, `[!approvals]` or any later `[!…]` directive, and an
- * abbreviation definition `*[…]:`. Those passes skip a fence only when it is
- * indented at most 3 columns, and the redline puts a deleted block inside the
- * frame it was in, so a fence can land deeper than that.
+ * abbreviation definition `*[…]:`. Since 1.8.1 the include and approvals
+ * passes ask the parser where a fence is, so they do skip one nested in a
+ * frame. The joiner stays: it does not depend on what any pass, present or
+ * later, takes for a fence, and the redline puts a deleted block inside the
+ * frame it was in.
  */
 const RAW_DIRECTIVE_RE = /^[ \t]*(?:\[(?=!)|\*(?=\[))/;
 

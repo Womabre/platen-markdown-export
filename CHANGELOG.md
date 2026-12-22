@@ -8,6 +8,26 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.8.1] - 2026-12-22
+
+### Fixed
+
+- **A directive inside a nested code fence is shown, not run.** A fenced code
+  block inside a list item, an admonition, a definition or a footnote sits
+  further in than a top-level one, and `[!include]` and `[!approvals]` did not
+  see it as a fence there: the included file, or the sign-off table, landed in
+  the middle of the example. The same went for a fence that opens on the list
+  marker line (`` - ```md ``), and image paths in such a fence of an included
+  file were rewritten to absolute ones. The Markdown parser now says where a
+  fence is, so a fence counts wherever its container puts it. Indented code
+  with no fence is treated as before.
+- **A fence on a list marker line no longer switches off the directives after
+  it.** Its closing line was read as the start of a new code block, so every
+  `[!include]` below it was left as written.
+- **Lines inside an indented admonition (`!!! note`) are numbered from the top
+  of the document.** The parser counted them from the admonition's own first
+  line, which is what hid a fence there.
+
 ## [1.8.0] - 2026-12-22
 
 ### Added
