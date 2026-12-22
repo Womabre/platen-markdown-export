@@ -46,6 +46,7 @@ import {
     applyVariables,
 } from './markdown-extras';
 import { registerCodeTitles } from './code-titles';
+import { registerStepsLayout } from './steps';
 
 // ── CJS/ESM dual-module compatibility ────────────────────────────────────────
 // Some packages (markdown-it-anchor, markdown-it-attrs, …) ship both CJS and
@@ -810,6 +811,7 @@ async function buildRenderingParser(trademarkSymbols: boolean): Promise<Markdown
     for (const t of CONTAINER_TYPES) {
         md.use(container, t, containerConfig(t));
     }
+    registerStepsLayout(md);
 
     return md;
 }

@@ -102,6 +102,26 @@ export function setAttr(tag: string, name: string, value: string): string {
     return tag.replace(/^<([a-z][\w-]*)/i, (_m, tagName: string) => `<${tagName} ${name}="${value}"`);
 }
 
+/** One whole attribute, with or without a value, so a quoted value is consumed with its name. */
+const WHOLE_ATTR = /\s+([^\s"'=<>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
+
+/**
+ * Takes the attribute `name` out of `tag`: its value and the tag without it, or
+ * null when the tag does not carry it.
+ *
+ * The tag is read attribute by attribute rather than searched, so the name
+ * inside another attribute's value (`alt="set width=3"`) is not taken for one.
+ */
+export function takeAttr(tag: string, name: string): { value: string; tag: string } | null {
+    let value: string | null = null;
+    const rest = tag.replace(WHOLE_ATTR, (whole: string, found: string, dq?: string, sq?: string, bare?: string) => {
+        if (value !== null || found.toLowerCase() !== name) return whole;
+        value = dq ?? sq ?? bare ?? '';
+        return '';
+    });
+    return value === null ? null : { value, tag: rest };
+}
+
 /**
  * Every value of `name` across a whole document, in document order.
  *
@@ -129,6 +149,23 @@ export function findTags(html: string, tagName: string): string[] {
 /** The pattern {@link findTags} uses, for a caller that needs to run a replace with it. */
 export function tagPattern(tagName: string): RegExp {
     return new RegExp(`<${tagName}\\b[^>]*>`, 'gi');
+}
+
+/**
+ * The source of a pattern matching one whole tag of any kind, where a `>` inside
+ * a quoted value does not end it. A quote opens a value only after `=`, so an
+ * apostrophe anywhere else pairs with nothing.
+ *
+ * For a caller that takes something OUT of a tag: cut at the first `>`, a quoted
+ * value loses its opening quote and its remainder turns into markup.
+ */
+export const WHOLE_TAG = String.raw`<[A-Za-z](?:=\s*(?:"[^"]*"|'[^']*')|=(?!\s*["'])|[^=>])*>`;
+
+const WHOLE_TAG_ONLY = new RegExp(`^${WHOLE_TAG}$`);
+
+/** Whether `html` is exactly one `<tagName …>` tag. */
+export function isTag(html: string, tagName: string): boolean {
+    return WHOLE_TAG_ONLY.test(html) && new RegExp(`^<${tagName}\\b`, 'i').test(html);
 }
 
 /**

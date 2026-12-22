@@ -267,6 +267,7 @@ function registerDivContainer(md: MarkdownIt.MarkdownIt, name: string, cssClass:
  *   `::: columns` wrapping `::: column` blocks — side-by-side content
  *   `::: landscape`                            — one landscape sheet
  *   `::: portrait`                             — one portrait sheet
+ *   `::: steps`                                — a work instruction's steps
  *
  * The two orientation containers are symmetric: each forces its own sheet
  * regardless of the document's `Orientation`, so a landscape document can drop
@@ -280,6 +281,8 @@ export function registerLayoutContainers(md: MarkdownIt.MarkdownIt): void {
     registerDivContainer(md, 'column',    'md-column');
     registerDivContainer(md, 'landscape', 'md-landscape');
     registerDivContainer(md, 'portrait',  'md-portrait');
+    // Its list is laid out as steps by registerStepsLayout (steps.ts).
+    registerDivContainer(md, 'steps',     'md-steps');
 }
 
 /**

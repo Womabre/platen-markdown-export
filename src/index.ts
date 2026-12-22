@@ -32,6 +32,8 @@ import { renderInfographicDiagrams, INFOGRAPHIC_CSS, hasInfographicPlaceholders 
 import type { InfographicIconProvider } from './config';
 import { renderDrawioDiagrams } from './drawio';
 import { applyCaptions, markDenseTables } from './markdown-extras';
+import { buildStepsCss } from './steps';
+import { applyCallouts, checkCallouts } from './callouts';
 import { documentLabels }           from './labels';
 import { FRONT_BLOCKS_CSS, hasFrontBlocks } from './front-blocks';
 import { lintRenderedHtml, type LintRule } from './lint';
@@ -137,7 +139,9 @@ export async function renderDiagramsAndImages(
     log('Inlining images...');
     // The cap an oversized photo is resized to comes from the document's own
     // page, not from a fixed A4 portrait assumption — see `bodyImageCap`.
-    return inlineImages(htmlContent, htmlFile, geometry, deps);
+    htmlContent = await inlineImages(htmlContent, htmlFile, geometry, deps);
+    // Last: the markers' box is sized from the inlined image.
+    return applyCallouts(htmlContent, geometry);
 }
 
 // ── Shared pipeline stages ────────────────────────────────────────────────────
@@ -293,6 +297,7 @@ export async function buildHtmlPipeline(
         fm.pdfForms ? `<style>${PDF_FORMS_CSS}</style>` : '',
         hasRedline(htmlContent) ? REDLINE_CSS : '',
         hasCodeTitles(htmlContent) ? `<style>${CODE_TITLE_CSS}</style>` : '',
+        buildStepsCss(htmlContent, style),
         buildPageRefCss(fm.lang),
         buildStyleOverrideCss(style),
     ].filter(Boolean).join('\n');
@@ -370,6 +375,7 @@ export async function buildHtmlExportPipeline(
         hasFrontBlocks(htmlContent) ? `<style>${FRONT_BLOCKS_CSS}</style>` : '',
         hasRedline(htmlContent) ? REDLINE_CSS : '',
         hasCodeTitles(htmlContent) ? `<style>${CODE_TITLE_CSS}</style>` : '',
+        buildStepsCss(htmlContent, style, true),
         `<style>${HTML_BANNER_CSS}</style>`,
         wantsCopy ? buildCopyButtonCss(copyAccentColor(style)) : '',
         buildStyleOverrideCss(style),
@@ -556,6 +562,7 @@ async function reportDryRun(o: {
         // No dependency accumulator: a dry run reports nothing to watch.
         const rendered = await convertMarkdownToHtml(o.inputFile, o.renderSource, o.fm);
         checkLocalImages(rendered, o.htmlFile);
+        checkCallouts(rendered);
 
         // The external binary a Mermaid document needs, checked the way
         // WeasyPrint already is for a pdf mode — by asking whether it is there,
