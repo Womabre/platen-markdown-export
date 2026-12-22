@@ -338,6 +338,19 @@
           "default": true,
           "markdownDescription": "Automatically export whenever a Markdown file that declares a `Mode:` frontmatter key is saved — no VS Code task/keybinding setup needed. Files without a `Mode:` key (READMEs, notes) are skipped entirely, unless `platenMarkdownExport.mode` forces one. Uses the same settings as the manual Export command, with one difference: a save-triggered export passes `--no-revision-bump`, so it stamps the revision date but never cuts a release. Releasing a `Status: Released` document stays an explicit Export. Rapid saves are debounced into a single run."
         },
+        "platenMarkdownExport.lint.enabled": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Show the CLI's `--lint` findings as warnings in the Problems panel, for every Markdown file that declares a `Mode:` frontmatter key, when it is opened and saved. A finding inside an included file is shown on the line of the `[!include]` that brought it in."
+        },
+        "platenMarkdownExport.lint.skip": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "markdownDescription": "Lint rules to leave out of the Problems panel. A rule's name is the code shown after each finding. Passed to `--lint-skip`."
+        },
         "platenMarkdownExport.mcp.enabled": {
           "type": "boolean",
           "default": true,
@@ -356,7 +369,7 @@
   "scripts": {
     "vscode:prepublish": "npm run compile",
     "compile": "tsc -p ./",
-    "test": "npm run compile && node --test out/tests/core.test.js out/tests/preview.test.js out/tests/frontmatter-schema.test.js",
+    "test": "npm run compile && node --test out/tests/core.test.js out/tests/preview.test.js out/tests/frontmatter-schema.test.js out/tests/lint.test.js",
     "test:integration": "npm run compile && node out/tests/integration/launch.js",
     "watch": "tsc -watch -p ./",
     "lint": "eslint src",

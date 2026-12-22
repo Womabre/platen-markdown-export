@@ -39,6 +39,7 @@ import { documentLabels }           from './labels';
 import { FRONT_BLOCKS_CSS, hasFrontBlocks } from './front-blocks';
 import { buildReviewCss } from './review-marks';
 import { lintRenderedHtml, type LintRule } from './lint';
+import { markHtmlLines } from './source-lines';
 import { REDLINE_CSS } from './redline';
 import { findRefProblems, resolveNumberedRefs } from './numbered-refs';
 import { hasAppendices } from './appendices';
@@ -613,14 +614,16 @@ async function reportLint(o: {
     source: SourceDocument | null;
     skip: ReadonlySet<LintRule>;
     now: Date;
+    json: boolean;
 }): Promise<void> {
     // The same two messages `validate` gives an export, which this path stops short of.
     if (!fs.existsSync(o.isMarkdownInput ? o.inputFile : o.htmlFile))
         throw new ExitError(`${o.isMarkdownInput ? 'Markdown' : 'HTML'} file not found: ${o.isMarkdownInput ? o.inputFile : o.htmlFile}`, 3);
 
     const rendered = o.isMarkdownInput
-        ? applyCaptions(await convertMarkdownToHtml(o.inputFile, o.source?.content, o.fm), o.fm.lang)
-        : fs.readFileSync(o.htmlFile, 'utf8');
+        ? applyCaptions(await convertMarkdownToHtml(o.inputFile, o.source?.content, o.fm, undefined,
+            { sourceLines: true }), o.fm.lang)
+        : markHtmlLines(fs.readFileSync(o.htmlFile, 'utf8'));
     // The table of contents as the export will leave it, not as it was typed:
     // an export rebuilds the list from the headings, so an entry that went
     // stale when a heading was renamed is not a broken link in any output.
@@ -630,6 +633,10 @@ async function reportLint(o: {
 
     const findings = [...reviewLintFindings(o.fm.reviewDate, o.now, o.skip), ...lintRenderedHtml(html, o.skip)];
     for (const f of findings) log(`WARNING: lint(${f.rule}): ${f.message}`);
+    if (o.json) {
+        logResult(JSON.stringify({ file: path.resolve(o.inputFile), findings }, null, 2));
+        return;
+    }
     logResult(findings.length
         ? `✖ Lint: ${findings.length} finding${findings.length === 1 ? '' : 's'} in ${path.basename(o.inputFile)}`
         : `✔ Lint: no findings in ${path.basename(o.inputFile)}`);
@@ -655,7 +662,8 @@ async function reportLint(o: {
 export async function main(opts: { inWatch?: boolean; argv?: string[]; now?: Date } = {}): Promise<ExportResult> {
     const now = opts.now ?? new Date();
     const { inputFile, batch, stylesheetPath: cliStylesheet, theme: cliTheme, mode: cliMode, output: cliOutput, dpi: cliDpi, pdfVariant: cliPdfVariant, infographicIcons: cliInfographicIcons, quiet, open, noBump, release, tag, noRevisionBump, setup, checkSetup, json, watch, dryRun, clearCache: clearCacheFlag, strict, inspect, previewCover, remoteImages, releaseNote, themePaths, lint, lintSkip, diff } = parseArgs(opts.argv);
-    setQuiet(quiet);
+    // `--lint --json` is read by a program: stdout carries the document and nothing else.
+    setQuiet(quiet || (lint && json));
     // Per run, so a --watch loop judges each export on its own rather than
     // failing every export after the first one that warned.
     resetWarnings();
@@ -731,7 +739,8 @@ export async function main(opts: { inWatch?: boolean; argv?: string[]; now?: Dat
     const source = markdownFile && fs.existsSync(markdownFile)
         // A redline is a picture of the document, never an edit of it: `--diff`
         // opens it read-only, exactly as `--no-bump` does.
-        ? openSourceDocument(markdownFile, { writes: !noBump && diff === null, release, note: releaseNote })
+        // `--lint` writes nothing either, and its lines are those of the file on disk.
+        ? openSourceDocument(markdownFile, { writes: !noBump && diff === null && !lint, release, note: releaseNote })
         : null;
 
     if (noRevisionBump)
@@ -768,7 +777,7 @@ export async function main(opts: { inWatch?: boolean; argv?: string[]; now?: Dat
     // `--lint` is the same kind of question and stops in the same place, for
     // the same reason: it needs the document's text and nothing a theme decides.
     if (lint) {
-        await reportLint({ isMarkdownInput, inputFile, htmlFile, fm, source, skip: new Set(lintSkip), now });
+        await reportLint({ isMarkdownInput, inputFile, htmlFile, fm, source, skip: new Set(lintSkip), now, json });
         assertNoWarnings(strict, false);
         return NOTHING_EXPORTED;
     }

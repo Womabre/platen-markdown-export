@@ -592,6 +592,152 @@ describe('release', () => {
     });
 });
 
+describe('lint in the Problems panel', () => {
+    const BAD = ['---', 'Title: Lint', 'Mode: html', 'Export On Save: false', '---', '',
+        '## One', '', '#### Four', '', '[!include](chapter.md)', ''].join('\n');
+
+    const ours = (uri: vscode.Uri): vscode.Diagnostic[] =>
+        vscode.languages.getDiagnostics(uri).filter(d => d.source === 'platen');
+    const seen = (uri: vscode.Uri): Array<[string, number]> =>
+        ours(uri).map(d => [String(d.code), d.range.start.line + 1]);
+
+    const write = (name: string, body: string): vscode.Uri => {
+        const file = path.join(workDir, name);
+        fs.writeFileSync(path.join(workDir, 'chapter.md'), '![](c.png)\n');
+        fs.writeFileSync(file, body);
+        return vscode.Uri.file(file);
+    };
+    const open = async (uri: vscode.Uri): Promise<vscode.TextEditor> =>
+        vscode.window.showTextDocument(await vscode.workspace.openTextDocument(uri), { preview: false });
+    const replace = async (editor: vscode.TextEditor, from: string, to: string): Promise<void> => {
+        const at = editor.document.positionAt(editor.document.getText().indexOf(from));
+        await editor.edit(e => e.replace(new vscode.Range(at, at.translate(0, from.length)), to));
+        assert.ok(await editor.document.save(), 'the document should have saved');
+    };
+    const setting = (key: string, value: unknown): Thenable<void> =>
+        vscode.workspace.getConfiguration('platenMarkdownExport').update(key, value, vscode.ConfigurationTarget.Global);
+    /** The extension's output channel, as the editor shows it. */
+    const outputLog = async (needle: RegExp): Promise<string> => {
+        await vscode.commands.executeCommand('platenMarkdownExport.showOutput');
+        const read = (): string => vscode.workspace.textDocuments
+            .filter(d => d.uri.scheme === 'output').map(d => d.getText()).join('\n');
+        await settle(() => needle.test(read()), 10_000);
+        return read();
+    };
+
+    it('shows each finding as a warning on its line when a document with a Mode is opened', async () => {
+        await thisExtension().activate();
+        const uri = write('lint-open.md', BAD);
+        await open(uri);
+        await settle(() => ours(uri).length === 2);
+        assert.deepEqual(seen(uri), [['heading-skip', 9], ['missing-alt', 11]]);
+        assert.ok(ours(uri).every(d => d.severity === vscode.DiagnosticSeverity.Warning));
+        assert.match(ours(uri)[1].message, /\(in chapter\.md\)$/);
+    });
+
+    it('follows the document on save, and clears when the Mode is taken away', async () => {
+        const uri = write('lint-save.md', BAD);
+        const editor = await open(uri);
+        await settle(() => ours(uri).length === 2);
+        await replace(editor, '#### Four', '### Three');
+        await settle(() => ours(uri).length === 1);
+        assert.deepEqual(seen(uri), [['missing-alt', 11]]);
+        await replace(editor, 'Mode: html', 'Draft: true');
+        await settle(() => ours(uri).length === 0);
+        assert.deepEqual(seen(uri), []);
+    });
+
+    it('passes lint.skip to the CLI and follows lint.enabled', async () => {
+        const uri = write('lint-settings.md', BAD);
+        await open(uri);
+        await settle(() => ours(uri).length === 2);
+        try {
+            await setting('lint.skip', ['missing-alt']);
+            await settle(() => ours(uri).length === 1);
+            assert.deepEqual(seen(uri), [['heading-skip', 9]]);
+            await setting('lint.enabled', false);
+            await settle(() => ours(uri).length === 0);
+            assert.deepEqual(seen(uri), []);
+            await setting('lint.enabled', true);
+            await settle(() => ours(uri).length === 1);
+            assert.deepEqual(seen(uri), [['heading-skip', 9]]);
+        } finally {
+            await setting('lint.skip', undefined);
+            await setting('lint.enabled', undefined);
+        }
+    });
+
+    it('leaves nothing stale when the CLI fails, and says why in the output channel', async () => {
+        const uri = write('lint-fails.md', BAD);
+        const editor = await open(uri);
+        await settle(() => ours(uri).length === 2);
+        try {
+            await setting('lint.skip', ['no-such-rule']);
+            await settle(() => ours(uri).length === 0);
+            assert.deepEqual(seen(uri), []);
+            assert.match(await outputLog(/lint-fails\.md: Unknown lint rule/),
+                         /\[lint\] lint-fails\.md: Unknown lint rule "no-such-rule"/);
+        } finally {
+            await setting('lint.skip', undefined);
+        }
+        await settle(() => ours(uri).length === 2);
+        const garbled = path.join(workDir, 'garbled-cli.js');
+        fs.writeFileSync(garbled, "console.log('not JSON');\n");
+        try {
+            await setting('cliPath', garbled);
+            await settle(() => ours(uri).length === 0);
+            assert.deepEqual(seen(uri), []);
+            assert.match(await outputLog(/did not answer with JSON/), /lint-fails\.md: the CLI did not answer with JSON/);
+        } finally {
+            await setting('cliPath', undefined);
+        }
+        await replace(editor, '#### Four', '### Three');
+        await settle(() => ours(uri).length === 1);
+        assert.deepEqual(seen(uri), [['missing-alt', 11]]);
+    });
+
+    it('starts no CLI run for a document without a Mode', async () => {
+        const log = path.join(workDir, 'lint-calls.log');
+        const cli = path.join(workDir, 'recording-cli.js');
+        fs.writeFileSync(cli, "require('fs').appendFileSync(" + JSON.stringify(log) +
+            ", process.argv.slice(2).join(' ') + '\\n'); console.log(JSON.stringify({ findings: [] }));\n");
+        const calls = (): string => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '');
+        try {
+            await setting('cliPath', cli);
+            const plain = write('lint-no-mode.md', '# Notes\n\n![](x.png)\n');
+            const editor = await open(plain);
+            await replace(editor, '# Notes', '# Still notes');
+            await pause(2000);
+            assert.ok(!/--lint.*lint-no-mode/.test(calls()), calls());
+            assert.deepEqual(seen(plain), []);
+            // The control: the same stand-in does record a document that declares one.
+            await open(write('lint-with-mode.md', BAD));
+            await settle(() => /--lint.*lint-with-mode/.test(calls()));
+            assert.match(calls(), /--lint --json .*lint-with-mode\.md/);
+        } finally {
+            await setting('cliPath', undefined);
+        }
+    });
+
+    it('clears the warnings when the document closes', async () => {
+        const uri = write('lint-close.md', BAD);
+        // Opened the way a click opens it. A document an extension opened with
+        // openTextDocument is held for minutes after its tab has gone.
+        await vscode.commands.executeCommand('vscode.open', uri, { preview: false });
+        await settle(() => ours(uri).length === 2);
+        let closed = false;
+        const listener = vscode.workspace.onDidCloseTextDocument(d => { closed ||= d.uri.toString() === uri.toString(); });
+        try {
+            await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+            await settle(() => closed, 30_000);
+            assert.ok(closed, 'the editor never closed the document');
+            assert.deepEqual(seen(uri), []);
+        } finally {
+            listener.dispose();
+        }
+    });
+});
+
 // ── Runner ────────────────────────────────────────────────────────────────────
 
 const pause = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms));

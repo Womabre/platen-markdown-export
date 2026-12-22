@@ -1,5 +1,6 @@
 import { attrOf, hasAttr } from './attributes';
 import { ExitError } from './errors';
+import { INCLUDE_ATTR, LINE_ATTR } from './source-lines';
 
 /**
  * Structural lint over the rendered HTML: mistakes a reviewer would otherwise
@@ -7,8 +8,9 @@ import { ExitError } from './errors';
  *
  * The input is the output of `convertMarkdownToHtml` with `applyCaptions`
  * already applied, so a caption exists as the `<p class="caption
- * caption-table">` that follows its table. The HTML carries no line numbers,
- * which is why every message quotes the offending text instead.
+ * caption-table">` that follows its table. A finding has a line when the tag it
+ * is about carries one (see source-lines.ts); every message also quotes the
+ * offending text, which needs no line to be found.
  *
  * `review-overdue` is the one rule about the frontmatter rather than the HTML:
  * review-date.ts raises it and `reportLint` adds it to the findings.
@@ -21,7 +23,14 @@ import { ExitError } from './errors';
 export const LINT_RULES = ['heading-skip', 'missing-alt', 'uncaptioned-table', 'broken-anchor', 'empty-link', 'review-overdue'] as const;
 export type LintRule = typeof LINT_RULES[number];
 
-export interface LintFinding { rule: LintRule; message: string }
+export interface LintFinding {
+    rule: LintRule;
+    message: string;
+    /** 1-based line in the linted file, frontmatter counted. Absent when the render cannot tell. */
+    line?: number;
+    /** For a finding inside an included file: the path its `[!include]` names; `line` is that directive's. */
+    include?: string;
+}
 
 /**
  * Parses a comma-separated `--lint-skip` value.
@@ -125,6 +134,14 @@ const GENERATED_REGIONS: ReadonlyArray<{ tag: string; className: string }> = [
     { tag: 'div', className: 'glossary-section' },
 ];
 
+/** The line, and include, the tag was marked with when it was rendered. */
+function originOf(tag: string): Pick<LintFinding, 'line' | 'include'> {
+    const line = Number(attrOf(tag, LINE_ATTR));
+    if (!line) return {};
+    const include = attrOf(tag, INCLUDE_ATTR);
+    return include === null ? { line } : { line, include: decodeEntities(include) };
+}
+
 // ── The rules ────────────────────────────────────────────────────────────────
 
 /**
@@ -138,8 +155,9 @@ export function lintRenderedHtml(html: string, skip: ReadonlySet<LintRule> = new
     const masked = maskCode(html);
     const tags   = tokenize(masked);
     const found: Array<{ at: number; finding: LintFinding }> = [];
+    const byStart = new Map(tags.map(t => [t.start, t.text]));
     const report = (at: number, rule: LintRule, message: string): void => {
-        if (!skip.has(rule)) found.push({ at, finding: { rule, message } });
+        if (!skip.has(rule)) found.push({ at, finding: { rule, message, ...originOf(byStart.get(at) ?? '') } });
     };
 
     // A document that captions no table has chosen not to caption, and a

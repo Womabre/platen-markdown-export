@@ -159,6 +159,10 @@ Options:
       --list-styles        Print the active theme's cover styles and exit
       --json               With --list-themes / --list-styles / --list-templates / --check-setup:
                            print JSON instead of the human listing
+                           With --lint: print one JSON document, { file, findings },
+                           each finding with rule, message and, where known, line
+                           (counted in the file) and include (the [!include] that
+                           brought it in; line is that directive's)
       --setup              Install WeasyPrint, Playwright Chromium and draw.io if
                            missing, then exit
       --check-setup        Report which of those --setup would install, install

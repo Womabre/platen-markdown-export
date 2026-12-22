@@ -136,3 +136,76 @@ describe('main() --lint', () => {
         await assert.rejects(() => main({ argv: ['--quiet', '--lint', path.join(dir, 'nope.md')] }), exits(3, /not found/));
     });
 });
+
+describe('main() --lint --json', () => {
+    /** Runs `main()` and returns what reached stdout and stderr, and what it threw. */
+    async function run(argv: string[]): Promise<{ stdout: string; stderr: string; error: unknown }> {
+        const out: string[] = [];
+        const err: string[] = [];
+        const { log, error } = console;
+        console.log = (...a: unknown[]) => { out.push(a.join(' ')); };
+        console.error = (...a: unknown[]) => { err.push(a.join(' ')); };
+        let thrown: unknown;
+        try {
+            resetWarnings();
+            await main({ argv });
+        } catch (e) {
+            thrown = e;
+        } finally {
+            console.log = log;
+            console.error = error;
+        }
+        return { stdout: out.join('\n'), stderr: err.join('\n'), error: thrown };
+    }
+
+    it('prints one JSON document with the rule, message and line of every finding', async () => {
+        const args = parseArgs(['--lint', '--json', 'doc.md']);
+        assert.deepEqual([args.lint, args.json], [true, true]);
+        assert.throws(() => parseArgs(['--lint', '--json', '--watch', 'doc.md']), exits(2, /--lint cannot be combined with --watch/));
+        const file = write('json.md', '## One\n\n#### Skipped\n\n![](x.png)\n');
+        const r = await run(['--lint', '--json', file]);
+        assert.equal(r.error, undefined);
+        assert.deepEqual(JSON.parse(r.stdout), {
+            file,
+            findings: [
+                { rule: 'heading-skip', message: 'Heading level skip: <h4> "Skipped" follows <h2> "One"', line: 9 },
+                { rule: 'missing-alt', message: 'Image without alt text: "x.png"', line: 11 },
+            ],
+        });
+        assert.match(r.stderr, /WARNING: lint\(heading-skip\)/, 'the warnings stay on stderr');
+    });
+
+    it('keeps the include progress out of stdout, and names the included file', async () => {
+        const sub = fs.mkdtempSync(path.join(dir, 'inc-'));
+        fs.writeFileSync(path.join(sub, 'chapter.md'), '![](c.png)\n');
+        const file = path.join(sub, 'doc.md');
+        fs.writeFileSync(file, '---\nTitle: T\n---\n\n[!include](chapter.md)\n');
+        const r = await run(['--lint', '--json', file]);
+        const { findings } = JSON.parse(r.stdout);
+        assert.equal(findings.length, 1);
+        assert.equal(findings[0].line, 5);
+        assert.equal(findings[0].include, 'chapter.md');
+    });
+
+    it('prints an empty list for a clean document', async () => {
+        const file = write('json-clean.md', '## One\n');
+        const r = await run(['--lint', '--json', file]);
+        assert.deepEqual(JSON.parse(r.stdout), { file, findings: [] });
+        assert.equal(r.stderr, '');
+    });
+
+    it('prints the document before --strict exits 6', async () => {
+        const file = write('json-strict.md', '![](x.png)\n');
+        const r = await run(['--lint', '--json', '--strict', file]);
+        assert.ok(exits(6)(r.error), String(r.error));
+        assert.equal(JSON.parse(r.stdout).findings.length, 1);
+    });
+
+    it('gives an HTML input the line in the HTML file', async () => {
+        const file = path.join(dir, 'lines.html');
+        fs.writeFileSync(file, '<html>\n<body>\n<h1>T</h1>\n<h3>Skip</h3>\n<p><a href="#no">x</a>\n<img\n  src="a.png"></p>\n</body>\n</html>\n');
+        const r = await run(['--lint', '--json', file]);
+        assert.deepEqual(JSON.parse(r.stdout).findings.map((f: { rule: string; line: number }) => [f.rule, f.line]),
+            [['heading-skip', 4], ['broken-anchor', 5], ['missing-alt', 6]]);
+    });
+});

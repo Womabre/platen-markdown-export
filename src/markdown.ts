@@ -50,6 +50,7 @@ import { registerStepsLayout } from './steps';
 import { registerQrFence } from './qr';
 import { lowerReviewMarks, registerReviewMarks, restoreReviewMarks, reviewMarkWarnings, stripReviewMarks,
          type ReviewTally } from './review-marks';
+import { SourceLines } from './source-lines';
 
 // ── CJS/ESM dual-module compatibility ────────────────────────────────────────
 // Some packages (markdown-it-anchor, markdown-it-attrs, …) ship both CJS and
@@ -867,12 +868,16 @@ async function buildRenderingParser(trademarkSymbols: boolean, lang = 'en'): Pro
  * @param frontmatter Its parsed frontmatter, likewise — `main()` has already
  *                    built it, and reparsing produced a second copy that could
  *                    in principle disagree with the one steering the export.
+ * @param options     `sourceLines` marks headings, images, tables and links
+ *                    with their line in this file (see source-lines.ts). Only
+ *                    `--lint` asks; an export's HTML carries no marker.
  */
 export async function convertMarkdownToHtml(
     mdFile: string,
     source?: string,
     frontmatter?: FrontmatterData,
     deps?: Set<string>,
+    options: { sourceLines?: boolean } = {},
 ): Promise<string> {
     const raw = source ?? fs.readFileSync(mdFile, 'utf8');
     const { body: rawBody } = frontMatter(raw);
@@ -888,7 +893,10 @@ export async function convertMarkdownToHtml(
     // Includes are resolved first so variable substitution reaches included
     // files too.
     const documents: IncludedDocument[] = [];
-    let body = resolveIncludes(reviewed, path.dirname(mdFile), new Set(), 0, deps, documents, review);
+    const resolve = (text: string): string =>
+        resolveIncludes(text, path.dirname(mdFile), new Set(), 0, deps, documents, review);
+    const lines = options.sourceLines ? new SourceLines(raw) : null;
+    let body = lines ? lines.expandIncludes(reviewed, outsideFences, resolve) : resolve(reviewed);
     for (const warning of reviewMarkWarnings(review.marks, fm.status)) log(warning);
     if (Object.keys(fm.variables).length) body = applyVariables(body, fm.variables);
 
@@ -919,7 +927,9 @@ export async function convertMarkdownToHtml(
 
     // In front of the content, where they stay in a document with no table of
     // contents; with one, `placeFrontBlocks` moves each to its side of it.
-    const content: string = [...frontBlocks, hideFrontmatterTable(restoreReviewMarks(md.render(cleanTocAttrs(body))))].join('\n');
+    const markdown = cleanTocAttrs(body);
+    lines?.annotate(md, markdown);
+    const content: string = [...frontBlocks, hideFrontmatterTable(restoreReviewMarks(md.render(markdown)))].join('\n');
     const glossaryHtml    = buildGlossary(body, lang);
     const katexStyleBlock = documentUsesKatex(content) ? buildKatexStyleBlock() : '';
 

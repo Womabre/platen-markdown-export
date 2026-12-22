@@ -1005,10 +1005,135 @@ export function parseCoverOutput(code: number | null, stdout: string, stderr: st
     }
     const text = (stderr.trim() || stdout.trim());
     const unsupported = code === 2 && /unknown option "--(?:preview-cover|no-remote-images)"/.test(text);
-    // The CLI's own words, without the log's time stamp and decoration. The
-    // error comes after any warnings the run printed on its way to failing.
+    return { ok: false, reason: cliReason(code, text), unsupported };
+}
+
+/** Why a run failed, in the CLI's own words and on one line. */
+function cliReason(code: number | null, text: string): string {
+    // Without the log's time stamp and decoration. The error comes after any
+    // warnings the run printed on its way to failing.
     const lines = text.split('\n').map(l => l.replace(/^\s*\d+(?:\.\d+)?s\s+/, '').replace(/^[^\w"'(]+/, '').trim())
         .filter(Boolean);
     const first = lines.find(l => !/^(?:WARNING|NOTICE):/.test(l)) ?? lines[0];
-    return { ok: false, reason: first?.replace(/^Error:\s*/, '') || (code === null ? 'the CLI could not be started' : `exit ${code}`), unsupported };
+    return first?.replace(/^Error:\s*/, '') || (code === null ? 'the CLI could not be started' : `exit ${code}`);
+}
+
+// ── Lint in the Problems panel ───────────────────────────────────────────────
+
+export interface LintDiagnostic {
+    /** The rule's name as the CLI gives it; the extension knows none of them. */
+    rule: string;
+    message: string;
+    /** 1-based. A finding the CLI gives no line sits on line 1. */
+    line: number;
+}
+
+export type LintOutcome = { ok: true; diagnostics: LintDiagnostic[] } | { ok: false; reason: string };
+
+/**
+ * Whether a document is worth a lint run: a Markdown file on disk that declares
+ * a `Mode`, with the setting on. A README open beside it starts no process.
+ */
+export function shouldLint(doc: { scheme: string; fsPath: string; text: string }, enabled: boolean): boolean {
+    return enabled && doc.scheme === 'file'
+        && MARKDOWN_ONLY_EXT.has(path.extname(doc.fsPath).toLowerCase())
+        && declaresExportMode(doc.text);
+}
+
+/** `skip` is the `lint.skip` setting as written; the CLI judges the names. */
+export function lintArgs(baseArgs: string[], file: string, skip: string[] | undefined): string[] {
+    const names = (Array.isArray(skip) ? skip : [])
+        .map(name => (typeof name === 'string' ? name.trim() : ''))
+        .filter(Boolean);
+    return [...baseArgs, '--lint', '--json', ...(names.length ? [`--lint-skip=${names.join(',')}`] : []), file];
+}
+
+/** One entry of the CLI's `findings`, or null when it is not one. */
+function lintDiagnostic(value: unknown): LintDiagnostic | null {
+    if (typeof value !== 'object' || value === null) return null;
+    const { rule, message, line, include } = value as Record<string, unknown>;
+    if (typeof rule !== 'string' || typeof message !== 'string') return null;
+    if (line !== undefined && (typeof line !== 'number' || !Number.isInteger(line) || line < 1)) return null;
+    return {
+        rule,
+        message: typeof include === 'string' ? `${message} (in ${include})` : message,
+        line: line ?? 1,
+    };
+}
+
+/** Reads the answer to `--lint --json`. Anything but that answer is a failure, never a partial list. */
+export function parseLintOutput(code: number | null, stdout: string, stderr: string): LintOutcome {
+    if (code !== 0) return { ok: false, reason: cliReason(code, stderr.trim() || stdout.trim()) };
+    let answer: unknown;
+    try {
+        answer = JSON.parse(stdout);
+    } catch {
+        return { ok: false, reason: 'the CLI did not answer with JSON (it may be older than this extension)' };
+    }
+    const findings = (answer as { findings?: unknown } | null)?.findings;
+    const diagnostics = Array.isArray(findings) ? findings.map(lintDiagnostic) : null;
+    if (!diagnostics || diagnostics.includes(null)) {
+        return { ok: false, reason: 'the CLI answered in a shape this extension does not read' };
+    }
+    return { ok: true, diagnostics: diagnostics as LintDiagnostic[] };
+}
+
+interface RunState { timer?: NodeJS.Timeout; running: boolean; again: boolean; generation: number }
+
+/**
+ * Debounced runs, at most one at a time per key, so results arrive in the order
+ * they were asked for: a request made during a run gets one more run after it.
+ * `cancel` drops what is pending and whatever the running one returns.
+ */
+export class LatestRuns<T> {
+    private readonly states = new Map<string, RunState>();
+
+    constructor(private readonly options: {
+        delayMs: number;
+        run: (key: string) => Promise<T>;
+        done: (key: string, result: T) => void;
+        failed: (key: string, err: unknown) => void;
+    }) {}
+
+    request(key: string): void {
+        const state = this.states.get(key) ?? { running: false, again: false, generation: 0 };
+        this.states.set(key, state);
+        clearTimeout(state.timer);
+        state.timer = setTimeout(() => { state.timer = undefined; void this.start(key, state); }, this.options.delayMs);
+    }
+
+    cancel(key: string): void {
+        const state = this.states.get(key);
+        if (!state) return;
+        clearTimeout(state.timer);
+        state.timer = undefined;
+        state.again = false;
+        state.generation++;
+        this.forgetIdle(key, state);
+    }
+
+    cancelAll(): void {
+        for (const key of [...this.states.keys()]) this.cancel(key);
+    }
+
+    private forgetIdle(key: string, state: RunState): void {
+        if (!state.running && !state.timer) this.states.delete(key);
+    }
+
+    private async start(key: string, state: RunState): Promise<void> {
+        if (state.running) { state.again = true; return; }
+        state.running = true;
+        do {
+            state.again = false;
+            const generation = state.generation;
+            try {
+                const result = await this.options.run(key);
+                if (generation === state.generation) this.options.done(key, result);
+            } catch (err) {
+                if (generation === state.generation) this.options.failed(key, err);
+            }
+        } while (state.again);
+        state.running = false;
+        this.forgetIdle(key, state);
+    }
 }

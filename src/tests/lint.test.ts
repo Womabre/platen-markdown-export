@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs   from 'fs';
+import * as os   from 'os';
 import * as path from 'path';
 import { LINT_RULES, lintRenderedHtml, parseLintSkip, type LintRule } from '../lint';
 import { convertMarkdownToHtml } from '../markdown';
@@ -297,4 +298,161 @@ describe('built-in templates', () => {
             assert.deepEqual(lintRenderedHtml(html), []);
         });
     }
+});
+
+// ── Source lines ─────────────────────────────────────────────────────────────
+
+describe('source lines', () => {
+    const fixture = path.join(__dirname, 'lint-fixture.md');
+
+    /** Findings of a whole document, frontmatter included, with line tracking on. */
+    async function lintSource(source: string, file = fixture) {
+        return lintRenderedHtml(applyCaptions(
+            await convertMarkdownToHtml(file, source, undefined, undefined, { sourceLines: true })));
+    }
+    const linesOf = (findings: Array<{ rule: LintRule; line?: number }>) => findings.map(f => [f.rule, f.line]);
+    const doc = (...lines: string[]): string => ['---', 'Title: Lines', '---', '', ...lines, ''].join('\n');
+
+    it('counts from the top of the file, frontmatter and the blank lines after it included', async () => {
+        const findings = await lintSource([
+            '---', 'Title: Lines', 'Status: Draft', '---', '', '',   // lines 1-6
+            '## One',                                               // 7
+            '',
+            '#### Skipped',                                         // 9
+            '',
+            '![](a.png)',                                           // 11
+            '',
+            '[gone](#nowhere) and [nothing]()',                     // 13
+            '',
+            '| c | d |', '|---|---|', '| 1 | 2 |', '', 'Table: Numbers', '',   // 15-20
+            '| e | f |', '|---|---|', '| 3 | 4 |',                  // 21
+        ].join('\n'));
+        assert.deepEqual(linesOf(findings), [
+            ['heading-skip', 9], ['missing-alt', 11], ['broken-anchor', 13], ['empty-link', 13],
+            ['uncaptioned-table', 21],
+        ]);
+    });
+
+    it('counts the same in a CRLF document', async () => {
+        const findings = await lintSource(doc('## One', '', '![](a.png)').replace(/\n/g, '\r\n'));
+        assert.deepEqual(linesOf(findings), [['missing-alt', 7]]);
+    });
+
+    it('finds the line inside a paragraph, a list, an admonition, a table and a footnote', async () => {
+        const findings = await lintSource(doc(
+            'First line of the paragraph',           // 5
+            'second line',
+            '![](third.png)',                        // 7
+            '',
+            '- item',                                // 9
+            '- ![](list.png)',                       // 10
+            '',
+            '!!! note "N"',                          // 12
+            '    Text.',
+            '',
+            '    ![](admonition.png)',               // 15
+            '',
+            '| a |', '|---|', '| ![](cell.png) |',   // 17-19
+            '',
+            'Note[^n].',
+            '',
+            '[^n]: ![](foot.png)',                   // 23
+        ));
+        assert.deepEqual(findings.map(f => f.line), [7, 10, 15, 19, 23]);
+    });
+
+    it('counts the line breaks that a code span or a link title swallows', async () => {
+        const findings = await lintSource(doc(
+            'A `span over',                          // 5
+            'two lines` and',
+            '![](after-code.png)',                   // 7
+            '[a link](https://example.com',
+            '"with its title below") then',
+            '![](after-title.png) and [`x',
+            'y`](#gone)',                            // 10-11
+            '<span',
+            'class="a"><img src="in-span.png"></span>',   // 13
+        ));
+        assert.deepEqual(findings.map(f => f.line), [7, 10, 10, 13]);
+    });
+
+    it('finds the line of a tag written as raw HTML', async () => {
+        const findings = await lintSource(doc(
+            '<div>',                                 // 5
+            '  <p>text</p>',
+            '  <img src="block.png">',               // 7
+            '</div>',
+            '',
+            'Some text',                             // 10
+            'and <img src="inline.png"> here.',      // 11
+        ));
+        assert.deepEqual(findings.map(f => f.line), [7, 11]);
+    });
+
+    it('gives a finding in an included file the line of the include directive, and names the file', async () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'platen-lint-lines-'));
+        try {
+            fs.writeFileSync(path.join(dir, 'sub.md'), 'Sub.\n\n![](sub.png)\n');
+            fs.writeFileSync(path.join(dir, 'chapter.md'),
+                '---\nTitle: C\n---\n\n## Chapter\n\n![](chapter.png)\n\n[!include](sub.md)\n');
+            const findings = await lintSource(doc(
+                '```md', '[!include](chapter.md)', '```',   // 5-7: shown, not run
+                '',
+                '[!include](chapter.md)',                   // 9
+                '',
+                '![](after.png)',                           // 11
+            ), path.join(dir, 'main.md'));
+            assert.deepEqual(findings.map(f => [f.line, f.include]),
+                [[9, 'chapter.md'], [9, 'chapter.md'], [11, undefined]]);
+
+            // Resolving directive by directive renders what resolving the whole body does.
+            fs.writeFileSync(path.join(dir, 'parts.csv'), 'a,b\n1,2\n');
+            for (const eol of ['\n', '\r\n']) {
+                const source = doc('  [!include](chapter.md)', '', '[!include](parts.csv)', '',
+                    '[!include](sub.md "text")', '', '[!include](gone.md)').replace(/\n/g, eol);
+                const main = path.join(dir, 'main.md');
+                const render = async (sourceLines: boolean) =>
+                    (await convertMarkdownToHtml(main, source, undefined, undefined, { sourceLines }))
+                        .replace(/ data-platen-(?:line|include)="[^"]*"/g, '');
+                assert.equal(await render(true), await render(false));
+            }
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('is not shifted by a variable whose value spans lines', async () => {
+        const findings = await lintSource([
+            '---', 'Title: V', 'Variables:', '    Block: |', '        one', '', '        two', '---', '',   // 1-9
+            '{{Block}}',        // 10
+            '',
+            '![](a.png)',       // 12
+        ].join('\n'));
+        assert.deepEqual(linesOf(findings), [['missing-alt', 12]]);
+    });
+
+    it('leaves out the line when it cannot be known', async () => {
+        // An inline footnote is moved to the end of the document without a position.
+        const findings = await lintSource(doc('![](known.png)', '', 'Text^[![](inline-note.png)].'));
+        assert.deepEqual(rulesOf(findings), ['missing-alt', 'missing-alt']);
+        assert.equal(findings[0].line, 5);
+        assert.ok(!('line' in findings[1]), JSON.stringify(findings[1]));
+    });
+
+    it('changes no finding, and no caption, compared with a render that does not track lines', async () => {
+        const source = doc(
+            '## Contents', '', '- [One](#one)', '', '## One {#one}', '', '#### Four ![](h.png)', '',
+            '![Fig](a.png)', '', 'Figure: A figure', '', '![](b.png)', '', 'Figure: Another', '',
+            '| a | b |', '|---|---|', '| 1 | 2 |', '', 'Table: Numbers', '',
+            '<table><tr><td>raw</td></tr></table>', '', '<a href="#gone">x</a> and <a name="n"></a>',
+        );
+        const plain = applyCaptions(await convertMarkdownToHtml(fixture, source));
+        const tracked = applyCaptions(await convertMarkdownToHtml(fixture, source, undefined, undefined, { sourceLines: true }));
+        assert.ok(tracked.includes('data-platen-line="'), 'the tracked render carries markers');
+        assert.equal(tracked.replace(/ data-platen-(?:line|include)="[^"]*"/g, ''), plain);
+        const strip = (html: string) => lintRenderedHtml(html).map(({ rule, message }) => ({ rule, message }));
+        assert.deepEqual(strip(tracked), strip(plain));
+        assert.ok(strip(plain).length >= 4);
+        assert.ok(!plain.includes('data-platen'), 'an ordinary render carries no line markers');
+    });
 });

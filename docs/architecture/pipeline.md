@@ -92,6 +92,8 @@ The doing half. `main()` parses, resolves and validates, then hands a resolved `
 
 `--lint` stops after the Markdown render and before any diagram, image or output work, like `--inspect`. `lintRenderedHtml` reads the rendered HTML, so it sees what an export would see (includes resolved, captions applied). Each finding is a `WARNING: lint(<rule>): ...`, which is what makes `--strict` exit 6.
 
+**Lines (`source-lines.ts`).** A finding's line is the line in the linted file, for `--lint --json` and the extension's Problems panel. The render is not line-for-line with the file, so `convertMarkdownToHtml(..., { sourceLines: true })` follows the body through the frontmatter cut, the includes and every later rewrite, and marks headings, images, tables and links with a `data-platen-line` attribute that lint reads back. A new step between the frontmatter split and `md.render` needs nothing of its own: `follow` matches lines by text. Two things do: include resolution runs one directive line at a time when lines are tracked, so it must stay a per-line affair; and a new lint rule has a line only when it reports at a marked tag. An export never asks, and its HTML carries no marker. With `--json`, stdout is the one document and the log is quiet.
+
 ## Watch loop (`watch.ts`)
 
 `startWatch(inputFile, deps)` takes the export, the directory watcher and the file read as injected dependencies and returns a handle, so its rules are tested without a disk or a WeasyPrint run (`src/tests/watch.test.ts`; that `main()` returns what it wrote is in `src/tests/main.test.ts`):

@@ -20,6 +20,7 @@ import {
 import { loadPreviewKit, previewMarkdownItPlugin, type PreviewCover, type PreviewHost, type PreviewKit } from './preview';
 import { newDocument, frontmatterWizard, type WizardHost } from './wizard';
 import { registerFrontmatterCompletion, clearCompletionCache } from './completion';
+import { registerLint } from './lint';
 
 let output: vscode.OutputChannel;
 
@@ -180,6 +181,17 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
         }),
     );
     refreshStatusForActiveEditor();
+
+    // The CLI's lint findings in the Problems panel.
+    registerLint(context, {
+        cli: (target) => {
+            const cli = resolveCli(context, target);
+            if (!cli) return { problem: 'the CLI that platenMarkdownExport.cliPath names does not exist' };
+            return cliReady(cli) ? cli : { problem: 'Node.js was not found' };
+        },
+        capture: (command, args, cwd, timeoutMs) => captureCli(command, args, cwd, undefined, timeoutMs),
+        log: (message) => output.appendLine(message),
+    });
 
     // The closest thing to "on install": the extension API has no install hook,
     // so activation is the first moment any of this code runs.
@@ -1503,20 +1515,23 @@ async function queryCli(command: string, args: string[], cwd?: string): Promise<
  * overwrite a file is worth reading, and "the query failed" is not. `code` is
  * null when the process could not be started at all.
  */
-function captureCli(command: string, args: string[], cwd?: string, input?: string):
+function captureCli(command: string, args: string[], cwd?: string, input?: string, timeout?: number):
     Promise<{ code: number | null; stdout: string; stderr: string }> {
     return new Promise((resolve) => {
         let stdout = '';
         let stderr = '';
-        const child = spawn(command, args, { cwd, env: buildEnv(command) });
+        const child = spawn(command, args, { cwd, env: buildEnv(command), timeout });
+        // Decoded as a stream, so a character split across two chunks survives.
+        child.stdout.setEncoding('utf8');
+        child.stderr.setEncoding('utf8');
         if (input !== undefined) {
             // A CLI that exits before reading it closes the pipe; that is its
             // exit code's story to tell, not an unhandled EPIPE.
             child.stdin.on('error', () => undefined);
             child.stdin.end(input);
         }
-        child.stdout.on('data', (d: Buffer) => { stdout += d.toString(); });
-        child.stderr.on('data', (d: Buffer) => { stderr += d.toString(); });
+        child.stdout.on('data', (d: string) => { stdout += d; });
+        child.stderr.on('data', (d: string) => { stderr += d; });
         child.on('error', (err: Error) => {
             output.appendLine(`[query failed] ${command}: ${err.message}`);
             resolve({ code: null, stdout, stderr: err.message });
