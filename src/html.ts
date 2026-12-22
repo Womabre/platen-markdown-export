@@ -264,7 +264,7 @@ export function rebuildToc(htmlContent: string, maxDepth: number | null = null):
 
     return htmlContent.replace(
         /<nav class="toc">[\s\S]*?<\/nav>/,
-        `<nav class="toc">\n${newUl}\n</nav>`,
+        literal(`<nav class="toc">\n${newUl}\n</nav>`),
     );
 }
 
@@ -348,8 +348,8 @@ export function injectCaptionIndexes(htmlContent: string, indexes: string[]): st
     if (!htmlContent.includes('<nav class="toc">')) return htmlContent;
 
     return htmlContent.replace(
-        /(<nav class="toc">[\s\S]*?<\/nav>)/,
-        `$1\n${blocks.join('\n')}`,
+        /<nav class="toc">[\s\S]*?<\/nav>/,
+        nav => `${nav}\n${blocks.join('\n')}`,
     );
 }
 

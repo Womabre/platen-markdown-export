@@ -858,3 +858,20 @@ describe('injectCodeFontDefaults', () => {
         assert.equal(injectCodeFontDefaults('<p>x</p>'), '<p>x</p>');
     });
 });
+
+describe('text with a dollar sign in the generated lists', () => {
+    // `$1` and `$&` are replacement patterns: a caption "Costs $1000" once put a
+    // copy of the whole TOC in the middle of its List of Tables entry.
+    const doc = '<nav class="toc"><ul><li>old</li></ul></nav><h2 id="c">Costs $1 and $& more</h2>'
+              + '<p class="caption caption-table" id="table-1"><span class="caption-label">Table 1.</span> Costs $1000 and $&</p>';
+
+    it('is listed as written in the table of contents', () => {
+        assert.ok(rebuildToc(doc).includes('<a href="#c">Costs $1 and $& more</a>'));
+    });
+
+    it('is listed as written in the List of Tables', () => {
+        const out = injectCaptionIndexes(doc, [buildCaptionIndex(doc, 'table', 'List of Tables')]);
+        assert.ok(out.includes('<a href="#table-1">Table 1. Costs $1000 and $&</a>'), out);
+        assert.equal(out.split('<nav class="toc">').length - 1, 1);
+    });
+});
