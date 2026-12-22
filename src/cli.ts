@@ -25,7 +25,7 @@ Several files export in one run, and a folder stands for every .md file in it,
 subfolders included, whose frontmatter declares a Mode (hidden folders and
 node_modules are skipped). Each document gets the same flags and a result line of
 its own; one that fails does not stop the others, and the exit code is the worst
-of the runs. --output, --watch, --open, --diff, --inspect, --preview-cover and
+of the runs. --output, --watch, --open, --diff, --inspect, --preview-cover,
 --json and --tag take a single document.
 
 Options:
@@ -85,10 +85,11 @@ Options:
       --tag                With --release: commit the document as it was released,
                            that file alone, and put an annotated tag
                            <name>-Rev<revision> on the commit, so --diff can name
-                           it later. Local only, nothing is pushed. Refused before
-                           the export when it could not work: no git repository,
-                           the tag exists, a merge or rebase is in progress, or
-                           the document's name cannot be part of a tag
+                           it later; spaces in the name become hyphens. Local
+                           only, nothing is pushed. Refused before the export
+                           when it could not work: no git repository, the tag
+                           exists, a merge or rebase is in progress, or the
+                           document's name cannot be part of a tag
       --no-bump            Don't modify the source markdown at all — skips the
                            revision-date stamp and the TOC attribute cleanup as well
                            as the release. Useful in CI

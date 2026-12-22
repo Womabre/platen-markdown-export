@@ -1,6 +1,7 @@
 /**
  * `--release --tag`: records a release in git, as one commit that holds the
- * document alone and an annotated tag `<name>-Rev<revision>` on that commit.
+ * document alone and an annotated tag `<name>-Rev<revision>` on that commit,
+ * with any whitespace in the name written as a hyphen.
  *
  * Two halves, with the export between them. `prepareReleaseTag` decides, before
  * anything is rendered, whether the tag can be made, and refuses with exit 2
@@ -158,7 +159,10 @@ export function prepareReleaseTag(
     const file = fs.realpathSync.native(doc.file);
     const base = path.basename(file);
     const name = base.replace(/\.md$/, '');
-    const tag  = `${name}-Rev${doc.releasing}`;
+    // Documents have spaces in their names and git tags cannot, so whitespace is
+    // written as a hyphen. Nothing else is rewritten: a name git still refuses is
+    // refused, not guessed at.
+    const tag  = `${name.replace(/\s+/g, '-')}-Rev${doc.releasing}`;
 
     const rename = 'Rename the document (or change the revision) so the two make a valid git tag.';
     const problem = tagProblem(tag);
@@ -170,10 +174,11 @@ export function prepareReleaseTag(
         return refuse(`${path.dirname(file)} is not in a git work tree${inside.err ? ` (${inside.err})` : ''}.`);
 
     if (!yes(git, ['check-ref-format', `refs/tags/${tag}`]))
-        return refuse(`"${tag}" cannot be a git tag: git does not allow a space, "..", or any of ~ ^ : ? * [ \\ @{ ` +
+        return refuse(`"${tag}" cannot be a git tag: git does not allow "..", a space, or any of ~ ^ : ? * [ \\ @{ ` +
                       `in one, nor a leading dot. ${rename}`);
     if (yes(git, ['show-ref', '--verify', '--quiet', `refs/tags/${tag}`]))
-        return refuse(`the tag ${tag} already exists, so revision ${doc.releasing} was released before.`);
+        return refuse(`the tag ${tag} already exists. Either revision ${doc.releasing} was released before, or another ` +
+                      'document has a name that gives the same tag (whitespace becomes a hyphen).');
 
     const gitDir = output(git, ['rev-parse', '--absolute-git-dir']).trim();
     const unfinished = UNFINISHED.find(([entry]) => fs.existsSync(path.join(gitDir, entry)));

@@ -165,6 +165,54 @@ describe('--release --tag: what git holds afterwards', () => {
     });
 });
 
+describe('--release --tag: a document name with spaces', () => {
+    const tagFor = (name: string): string =>
+        prepareReleaseTag({ file: put(`${name}.md`, doc()), revision: '3', releasing: '3' }).tag;
+
+    it('writes each run of whitespace as one hyphen, in the tag only', async () => {
+        initRepo();
+        const file = put('docs/Functional design.md', doc({ revision: '2' })); put('other.txt', 'x\n'); commitAll();
+        const r = await release(file);
+        assert.equal(r.code, 0, r.message);
+        assert.equal(git('tag', '-l').trim(), 'Functional-design-Rev2');
+        assert.deepEqual(pathsIn('Functional-design-Rev2^{commit}'), ['docs/Functional design.md']);
+        assert.match(git('show', 'Functional-design-Rev2:docs/Functional design.md'), /^  Revision: 2$/m);
+        const diff = await run('--diff', 'Functional-design-Rev2', file);
+        assert.equal(diff.code, 0, diff.message);
+        assert.ok(fs.existsSync(at('docs/Functional design_Rev3_redline.html')));
+    });
+
+    it('collapses runs, and takes a no-break space for a space', () => {
+        initRepo();
+        assert.equal(tagFor('a   b  c'), 'a-b-c-Rev3');
+        assert.equal(tagFor('a\u00a0b'), 'a-b-Rev3');
+        assert.equal(tagFor('a - b'), 'a---b-Rev3');
+    });
+
+    it('refuses the second of two names that differ only in whitespace, naming the tag', async () => {
+        initRepo();
+        const first = put('Functional design.md', doc()); const second = put('Functional  design.md', doc()); commitAll();
+        assert.equal((await release(first)).code, 0);
+        const source = fs.readFileSync(second, 'utf8');
+        const r = await release(second);
+        assert.equal(r.code, 2);
+        assert.match(r.message, /Functional-design-Rev3 already exists/);
+        assert.match(r.message, /another document/);
+        assert.equal(fs.readFileSync(second, 'utf8'), source);
+        assert.ok(!fs.existsSync(at('Functional  design_Rev3.html')));
+    });
+
+    it('--dry-run names the tag as it will be', async () => {
+        initRepo(); const file = put('Functional design.md', doc()); commitAll();
+        const lines: string[] = [];
+        const { log } = console;
+        console.log = (line: string) => { lines.push(line); };
+        try { await main({ argv: ['--release', '--tag', '--dry-run', file] }); } finally { console.log = log; }
+        assert.match(lines.join('\n'), /Would tag.*Functional-design-Rev3/);
+        assert.equal(git('tag', '-l'), '');
+    });
+});
+
 describe('--release --tag: nothing else is touched', () => {
     it('keeps other staged changes staged and uncommitted, and unstaged ones as they were', async () => {
         initRepo();
@@ -293,7 +341,7 @@ describe('--release --tag: refused before anything is exported', () => {
         await refused('spec.md', /symbolic link/);
     });
 
-    for (const name of ['-x', '--output=y', 'two words', 'a..b', 'a~1', 'a^b', 'a[1]', 'a*', 'a@{b', '.hidden', 'a\\b'])
+    for (const name of ['-x', '--output=y', ' x', 'two words?', 'a..b', 'a~1', 'a^b', 'a[1]', 'a*', 'a@{b', '.hidden', 'a\\b'])
         it(`a name that makes no valid tag: ${name}.md`, { skip: process.platform === 'win32' }, async () => {
             initRepo(); fs.writeFileSync(at(`${name}.md`), doc()); commitAll();
             await refused(`${name}.md`, /git tag/);
