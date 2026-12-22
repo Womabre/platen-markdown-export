@@ -18,8 +18,8 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the others. Each document runs in a process of its own, at most
   `EXPORT_PDF_CONCURRENCY` at a time, and they share that number as one render
   budget. Two documents that write the same output file fail the run.
-  `--output`, `--watch`, `--open`, `--diff`, `--inspect`, `--preview-cover` and
-  `--json` take a single document and exit 2 with more.
+  `--output`, `--watch`, `--open`, `--diff`, `--inspect`, `--preview-cover`,
+  `--json` and `--tag` take a single document and exit 2 with more.
 - **`--tag`: a release recorded in git.** With `--release`, the document is
   committed as it was released, that file alone, and the commit gets an
   annotated tag `<name>-Rev<revision>`, which `--diff` can then name. Spaces in
@@ -106,6 +106,43 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Image callouts.** `{callouts="1:20%,35%; 2:60%,70%"}` on an image draws
   numbered markers at those percentages of the image, in PDF and HTML, inside
   steps or anywhere else. A malformed value warns and draws the plain image.
+- **One document, several audiences.** `::: only internal` and
+  `::: except customer` mark content for the readers who should or should not
+  get it, and `--audience <name>` (or `Audience` in the frontmatter) chooses who
+  an export is for; `all` exports everything. A block that is left out is taken
+  out of the text before anything reads it: no hidden HTML, no heading in the
+  table of contents, no number used up, no included file opened. With no
+  audience chosen, `only` blocks are left out and the run warns, so `--strict`
+  exits 6. An audience other than the document's own is added to the output
+  name (`<name>_Rev<r>_<audience>.<ext>`). Included files and both sides of a
+  `--diff` redline are filtered too, and `--inspect` reports `audience`.
+- **Output patterns.** `--output-pattern "{title} - {date}"` (or
+  `Output Pattern` in the frontmatter) names the output after the document
+  instead of `<name>_Rev<revision>`. Tokens: `{name}`, `{title}`, `{revision}`,
+  `{status}`, `{date}`, `{audience}`, `{profile}` and `{lang}`; an unknown one
+  exits 2, and one without a value is left out. The output stays next to the
+  input: path separators, `..`, control and reserved characters in a value are
+  replaced, so no `Title` can write elsewhere. The redline suffix is kept.
+- **Profiles.** `"profiles"` in a `platen-markdown-export.json` holds named sets
+  of settings (`theme`, `style`, `mode`, `audience`, `outputPattern` and
+  `frontmatter`), and `--profile <name>` exports with one. A profile wins over
+  the document's frontmatter and an explicit flag wins over the profile. An
+  unknown profile exits 2 and lists the known ones. Nothing of a profile is
+  written into the document, on a release either, and it cannot set the
+  document's status, date or revisions.
+- **`--lint --json`.** The findings as one JSON document, `{ file, findings }`,
+  each finding with its rule, its message and the line in the linted file.
+  A finding inside an included file has the line of the `[!include]` that
+  brought it in, and names it in `include`.
+- **Lint in the Problems panel.** The VS Code extension shows the findings of
+  `--lint` as warnings on their lines, for every Markdown file that declares a
+  `Mode`, on open and on save. `platenMarkdownExport.lint.enabled` switches it
+  off; `platenMarkdownExport.lint.skip` leaves rules out.
+- **MCP server 0.3.0: lint, redline and theme scaffolding.** `lint_document`,
+  `redline_document` and `scaffold_theme` drive `--lint --json`, `--diff` and
+  `--init-theme`, and return structured results. An argument that starts with
+  `-` is refused.
+  `export_document` accepts `audience`, `profile` and `outputPattern`.
 
 ### Changed
 
@@ -117,6 +154,8 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **An include of an `.xlsx`, `.xlsm`, `.xls` or `.xlsb` file no longer quotes the
   binary file as a code block.** The first two render a table; the last two are a
   warning that asks for an `.xlsx`.
+- `--lint` opens the document read-only, so the text it judges is the text on
+  disk.
 
 ### Fixed
 

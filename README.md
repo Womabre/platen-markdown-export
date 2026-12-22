@@ -89,8 +89,11 @@ platen-markdown-export --mode pdf docs                      # every document in 
 | `-i, --input <file>`           | Input `.md` or `.html` file, or a folder (overrides positional). Repeatable. See [Several documents at once](#several-documents-at-once) |
 | `-s, --stylesheet <file>`      | CSS stylesheet to inline (default: the active theme's stylesheet; pass `none` to export without one)        |
 | `-o, --output <file>`          | Output path (default: `<name>_Rev<revision>.pdf` next to the input)                                         |
+| `--output-pattern <pattern>`   | Name the output after the document instead of `<name>_Rev<revision>`, e.g. `"{title} - {date}"`. See [Naming the output](#naming-the-output). Not with `--output` |
 | `--theme <name\|dir>`          | Brand package to use (default: `default`); overrides the `Theme` frontmatter and `EXPORT_THEME`             |
 | `--mode <pdf\|html\|debug>`    | Override the `Mode` frontmatter field; comma-separated for multiple                                         |
+| `--audience <name>`            | Export for one audience: decides which `::: only` / `::: except` blocks are in the output. Overrides the `Audience` frontmatter; `all` exports every block. See [One document, several audiences](#one-document-several-audiences) |
+| `--profile <name>`             | Use a named set of settings from the project config: theme, style, mode, audience, output pattern and frontmatter. See [Profiles](#profiles) |
 | `--dpi <number>`               | Override WeasyPrint DPI (default: 300)                                                                      |
 | `--pdf-variant <id>`           | Tag the PDF as a conformance level — `pdf/a-2b`, `pdf/ua-1`, `pdf/x-4`, … (full list: `--help`) — instead of an ordinary PDF |
 | `--infographic-icons <provider>` | Where ` ```infographic ` icons come from: `iconify` (default — sends only icon names), `weavefox` (Ant Group's service; **data may go to servers in China**), or `none` |
@@ -116,7 +119,7 @@ platen-markdown-export --mode pdf docs                      # every document in 
 | `--no-remote-images`           | With `--preview-cover`: fetch no remote image; each gets a neutral placeholder |
 | `--answers <file.json>`        | With `--init`: fill the scaffold in from a JSON object instead of the placeholders |
 | `--frontmatter-schema`         | Print a JSON Schema of every frontmatter key and exit, for an editor or CI validator (also shipped as `schema/frontmatter.schema.json`) |
-| `--json`                       | With `--list-themes` / `--list-styles` / `--check-setup`: print JSON instead of the human listing |
+| `--json`                       | With `--list-themes` / `--list-styles` / `--check-setup`: print JSON instead of the human listing. With `--lint`: print the findings as one JSON document, each with its rule, message and, where known, line. |
 | `--clear-cache`                | Delete the on-disk cache of immutable remote assets (icon fonts, Twemoji) and exit. Rarely needed: a stylesheet that could not be fully inlined is no longer cached, and entries are stamped with a schema version so an upgrade never serves output built by an older release |
 | `--list-themes`                | Print available brand packages (themes) and exit                                                            |
 | `--list-styles`                | Print the active theme's cover styles and exit                                                              |
@@ -151,6 +154,33 @@ is usually how you work out what the warning meant.
 
 The HTML export adapts to the OS theme via `prefers-color-scheme: dark` — surfaces, code, tables, alerts and admonitions restyle for dark mode. The PDF is always light.
 
+#### Naming the output
+
+An export is written next to its input as `<name>_Rev<revision>.<ext>`. A pattern gives it another name, built from what the document says about itself:
+
+```sh
+platen-markdown-export --output-pattern "{title} - Rev {revision} - {date}" spec.md
+# Pump station - Rev 2 - 2026-01-15.pdf
+```
+
+| Token | Filled in with |
+|---|---|
+| `{name}` | The input's file name, without its extension |
+| `{title}` | `Title` |
+| `{revision}` | The document's revision, the one the footer shows |
+| `{status}` | `Status` |
+| `{date}` | The date of the newest `Revisions` row, else `Date`, else today |
+| `{audience}` | The audience the export is for |
+| `{profile}` | The profile the export used |
+| `{lang}` | `Lang`, `en` when the document sets none |
+
+`Output Pattern` in the frontmatter does the same for one document, `frontmatterDefaults` for a folder and a profile's `outputPattern` for one kind of export. Quote it in YAML, which reads a bare `{` as something else. `--output-pattern` wins over all of them, and `--output` names the file outright.
+
+- The mode gives the extension; a `.pdf` or `.html` in the pattern is ignored.
+- A token with no value is left out with the text attached to it: `{name}_Rev{revision}` of a document without a revision is just its name.
+- A pattern makes a name, never a folder. A `/` or `\` in it exits 2, and so does an unknown token. In a value, a path separator, `..`, a control character or one of `< > : " | ? *` becomes `-`.
+- An export for an audience other than the document's own gets `_<audience>` added when the pattern does not say `{audience}`, so it cannot replace the other one. A `--diff` redline still ends in `_redline`.
+
 #### Several documents at once
 
 Name more than one document, or a folder, and they export in one run:
@@ -162,7 +192,7 @@ platen-markdown-export --strict --no-bump docs             # a whole folder, for
 
 A folder stands for every `.md` file in it, subfolders included, whose own frontmatter declares a `Mode`. That is what tells a document from the README beside it, so it holds with `--mode` on the command line too. Hidden folders and `node_modules` are skipped, and links to folders are not followed. A file you name yourself is always run, and a document named twice is exported once.
 
-Every document is exported exactly as it would be on its own, with the flags you gave: its own theme, its own output beside it, its own date stamp, and with `--release` its own release. Each gets one result line as it finishes, and the run ends with a summary:
+Every document is exported exactly as it would be on its own, with the flags you gave: its own theme, its own output beside it, its own date stamp, and with `--release` its own release. `--audience`, `--profile` and `--output-pattern` apply to every document of the batch. Each gets one result line as it finishes, and the run ends with a summary:
 
 ```
   ✔ docs/design.md: design_Rev3.pdf — 12 pages, 0.4 MB in 2.1 s
@@ -304,6 +334,48 @@ the same `platen-markdown-export.json` that holds `themePaths`:
 
 A document's own keys always win over a default. How to write a template, where
 templates are found, and which keys cannot be defaults: **[docs/TEMPLATES.md](docs/TEMPLATES.md)**.
+
+## Profiles
+
+A document that goes out in several forms needs the same handful of flags every time. Give each form a name in the `platen-markdown-export.json` beside or above the document:
+
+```json
+{
+  "profiles": {
+    "customer": {
+      "theme": "acme",
+      "style": "Navy",
+      "mode": "pdf",
+      "audience": "customer",
+      "outputPattern": "{title} - Rev {revision}"
+    },
+    "internal": {
+      "mode": "html",
+      "audience": "internal",
+      "frontmatter": { "Classification": "Internal", "Variables": { "Contact": "Service desk" } }
+    }
+  }
+}
+```
+
+```sh
+platen-markdown-export --profile customer spec.md
+platen-markdown-export --profile internal --mode pdf spec.md   # a flag still wins
+```
+
+| Setting | Does what |
+|---|---|
+| `theme`, `style`, `mode`, `audience` | Replace `Theme`, `Style`, `Mode` and `Audience` of the document |
+| `outputPattern` | Names the output; see [Naming the output](#naming-the-output) |
+| `frontmatter` | Any other frontmatter keys. `Variables` and `Document Info` are merged per name, every other key replaces the document's |
+
+Highest first: a flag on the command line, the profile, the document, `frontmatterDefaults`. So a default fills in what the document leaves out, and a profile replaces what it says.
+
+- The nearest config file that defines the profile supplies all of it; the user config comes last. Names are read in any casing.
+- An unknown profile exits 2 and lists the ones there are. So does a profile with a value that cannot be used. An unknown setting is a warning.
+- **A profile never reaches the document.** `--release` and the date stamp write what the document says about itself and nothing else. For the same reason `Status`, `Date`, `Version`, `Revision` and `Revisions` cannot be set by a profile, nor `Export On Save`.
+- An audience set by a profile is added to the default output name when it is not the document's own (`spec_Rev2_internal.html`). A profile that sets both `audience` and `outputPattern` names its output itself, so give two such profiles two patterns, or put `{audience}` or `{profile}` in it.
+- `--inspect --profile <name>` prints the frontmatter as that export would read it.
 
 ## Watch mode
 
@@ -516,6 +588,65 @@ node dist/index.js --lint --lint-skip missing-alt,empty-link report.md
 
 Each finding is a warning that names its rule and quotes the text it is about. Lint resolves includes and renders the Markdown, so an unresolved `[!include]` or an unknown `{{placeholder}}` is reported on the way, but it draws no diagram, fetches nothing, needs no theme and writes nothing: the source document is left byte for byte as it was. Code samples are never linted. Tables the exporter builds itself (the abbreviation glossary, the sign-off table, the document register) are not asked for a caption. An `.html` input is linted as it stands. `--lint-skip` with a name that is not a rule exits 2 and lists the rules.
 
+`--lint --json` prints the findings as one JSON document on stdout, for an editor or a script:
+
+```sh
+node dist/index.js --lint --json report.md
+```
+
+```json
+{
+  "file": "/docs/report.md",
+  "findings": [
+    { "rule": "heading-skip", "message": "Heading level skip: <h4> \"Scope\" follows <h2> \"Intro\"", "line": 9 },
+    { "rule": "missing-alt", "message": "Image without alt text: \"/docs/diagram.png\"", "line": 11, "include": "chapter.md" },
+    { "rule": "missing-alt", "message": "Image without alt text: \"mark.png\"" }
+  ]
+}
+```
+
+`line` is the line in the file you linted, counted from its first line, frontmatter included. A finding inside an included file has the line of the `[!include]` in your document that brought it in, and `include` names the file that directive points at. A finding whose place cannot be known, such as one in an inline footnote, has no `line`. The warnings still go to stderr and `--strict` still exits 6. A run that fails prints no JSON.
+
+## One document, several audiences
+
+Mark the parts that are not for everyone, and choose who an export is for:
+
+```md
+::: only internal
+## Cost price
+
+The margin on the pumps is 18%.
+:::
+
+::: except internal
+Prices are available on request.
+:::
+
+::: only customer, partner
+Contact your account manager for the terms.
+:::
+```
+
+```sh
+platen-markdown-export --audience customer spec.md   # spec_Rev2_customer.pdf
+platen-markdown-export --audience internal spec.md   # spec_Rev2_internal.pdf
+platen-markdown-export --audience all spec.md        # every block
+```
+
+`::: only a, b` is in the export when the audience is one of those names, `::: except a, b` unless it is one of them. A name is one word (letters, digits, `-`, `_`, `.`), in any casing, and it needs no declaration. `Audience: customer` in the frontmatter is the document's own audience, used when `--audience` does not say otherwise. An export for a different audience than that gets the audience in its file name, so an internal copy never lands on top of the customer's.
+
+**With no audience chosen, every `only` block is left out** and the run warns, so `--strict` refuses the export. An `except` block stays: nobody it excludes was named.
+
+A block that is left out leaves no trace. It is taken out of the text before anything reads it: a heading in it is not in the table of contents and takes no number, a diagram is not drawn, an `[!include]` is not opened, and the exported HTML does not hold it as hidden content. The same goes for the files a document includes, and for both sides of a `--diff` redline. It is not in the source that `Attach Source` puts in the PDF either.
+
+- **Close a block with as many colons as it was opened with.** Containers inside it, also of the same length, are closed first. A block that is not closed runs to the end of the list item, quote or file it stands in, with a warning.
+- A marker with no name, an invalid name or `all` hides its block, with a warning.
+- A marker in a code block is shown as code.
+- A Markdown file quoted as source (`[!include](notes.md "md")`) is shown as it is written, audience blocks included.
+- Only the body is filtered. The frontmatter (`Revisions` remarks, `Variables`, `Document Info`) is the same for every audience.
+- An `.html` input is exported as it stands, and an audience on it is a warning.
+- The VS Code live preview shows the markers and every block.
+
 ## Document control
 
 Two blocks a controlled document carries in front of its content are built from data, never typed as a table.
@@ -569,7 +700,7 @@ Subject: How to service the P-100 pump
 
 **The source in the PDF.** `Attach Source: true` embeds the document's own Markdown file in the PDF, under its own name. Open the attachments pane of a PDF reader to get it back, or `pdfdetach -save 1 document.pdf`. What is embedded is the source as this export rendered it, so with the revision date it stamps: after an ordinary export it is byte for byte the file on disk, and after `--release` it is the revision that was released, not the next one the document moves on to. It is one file: an `[!include]` line is in it as a line, and images and included files are not. PDF only; the HTML export carries no attachment.
 
-The attachment is the whole source, for everyone who gets the PDF: the full frontmatter, HTML comments and any path you wrote in it.
+The attachment is the whole source, for everyone who gets the PDF: the full frontmatter, HTML comments and any path you wrote in it. The exception is [audience blocks](#one-document-several-audiences): the attached source is what this export shows. Blocks the export's audience may not see are left out of the attachment as well, so a customer's PDF does not carry the internal text. The attachment is then no longer byte for byte the file on disk. A document without audience blocks is attached unchanged.
 
 A PDF conformance level (`PDF Variant`) may not allow it. An ordinary PDF, PDF/A-3, PDF/A-4e, PDF/A-4f and PDF/UA take the attachment. PDF/A-1 allows none, PDF/A-2 and PDF/A-4u only files that are PDF/A themselves, and PDF/X is a print-exchange format; there the export raises a warning and writes the PDF without the attachment. The same goes for a WeasyPrint without `--attachment`.
 
@@ -624,7 +755,7 @@ Whole table rows can be marked too: `{++| Flow meter | DN 125 |++}`. A mark that
 
 Marks in inline code and in code blocks are left alone. To show the characters elsewhere, escape the brace: `\{>>`. Attributes such as `{.class}` and `{#id}` keep working on the same line.
 
-Review marks are normal while a document is in work, so nothing is said about them. In a `Released` / `Vrijgegeven` document they raise a warning, and `--strict` then refuses the export. `--inspect` reports how many there are, in included documents too, as `reviewMarks`. An export never removes or accepts a mark: settle it in the source.
+Review marks are normal while a document is in work, so nothing is said about them. In a `Released` / `Vrijgegeven` document they raise a warning, and `--strict` then refuses the export. `--inspect` reports how many there are, in included documents too, as `reviewMarks`, counted as the chosen audience sees the document. An export never removes or accepts a mark: settle it in the source.
 
 In a redline (`--diff`, see [Document control](#document-control)), a mark that did not change is drawn as usual, a new one is drawn as inserted, and one that is gone is struck through as it was typed.
 
@@ -634,7 +765,7 @@ The VS Code live preview does not show review marks.
 
 Beyond standard markdown-it (tables, typographer, linkify):
 
-- **Includes** — `[!include](other.md)` on its own line splices in another file: frontmatter and its own TOC are stripped, `(Rev. X)` is appended to its first heading, relative image paths are rewritten, circular includes are guarded. A directive inside a fenced code block is shown as written, wherever the fence is nested (a list item, an admonition), so a document can show the syntax. Two extensions:
+- **Includes** — `[!include](other.md)` on its own line splices in another file: frontmatter and its own TOC are stripped, `(Rev. X)` is appended to its first heading, relative image paths are rewritten, circular includes are guarded. A directive inside a fenced code block is shown as written, wherever the fence is nested (a list item, an admonition), so a document can show the syntax. Extensions:
   - **Non-markdown files** are quoted as a fenced code block with the language inferred from the extension (`.ts` → typescript, `.ps1` → powershell, …), so docs can quote live source instead of a copy that rots. The fence is grown longer than any backtick run inside the file.
   - **`#L` fragments** take only those lines — `[!include](src/types.ts#L10-L25)`, or `#L10` for one line. On a markdown include the excerpt is spliced inline (no page break, no revision heading).
   - **`#region=` takes a named region** — `[!include](src/client.ts#region=setup)` takes the lines between `#region setup` and its `#endregion`, so an excerpt stays right when lines are added above it. The markers are the ones editors fold on, behind any comment opening: `//#region setup`, `# region setup`, `-- #region setup`, `/* #region setup */`, `<!-- #region setup -->`, `#pragma region setup`, and Visual Basic's `#Region "setup"` with `#End Region`. The marker lines are left out, those of nested regions too, and the indentation all lines share is dropped. The name is matched exactly and may hold spaces: `#region=Read properties`. It works wherever a line range does: with a language title, on a data file (the header line is kept), and on a markdown file, where the region is spliced inline and only the `<!-- #region … -->` form counts, outside code blocks. A name the file does not have is a warning that lists the regions it has, and nothing is included; so are a region that is empty or never closed. When two regions share a name the first is taken, with a warning.

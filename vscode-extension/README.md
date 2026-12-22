@@ -77,6 +77,17 @@ asks for your Mac password). Run **Install Dependencies** again afterwards.
 - Maps the CLI's exit codes to friendly messages (e.g. a missing WeasyPrint or
   Chromium offers a one-click "Install Dependencies").
 
+## Lint findings in the Problems panel
+
+The findings of `--lint` show as warnings in the Problems panel, on their lines, for every Markdown file that declares a `Mode:`. They are refreshed when the file is opened and saved, and removed when it is closed. A finding inside an included file sits on the `[!include]` line and names the file.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `platenMarkdownExport.lint.enabled` | `true` | Show lint findings in the Problems panel. |
+| `platenMarkdownExport.lint.skip` | `[]` | Rules to leave out, by name (the code shown after each finding). Passed to `--lint-skip`. |
+
+If the CLI cannot be run or does not answer as expected (an older `cliPath`, for one), no findings are shown and the reason is in the "Platen Markdown Export" output channel.
+
 ## How it finds the CLI
 
 The conversion happens in a separate CLI process (it owns the WeasyPrint /
@@ -163,6 +174,16 @@ through it never writes to the source document unless the agent asks for
 `platenMarkdownExport.mcp.enabled` (user only, so a repository cannot turn it
 back on).
 Older editors get no server and lose nothing else.
+
+The server also lints, redlines and starts themes:
+
+| Tool | What it does |
+|---|---|
+| `lint_document` | The findings of `--lint`, each with its rule, message and, where known, line. |
+| `redline_document` | The `--diff` redline against a git ref or an older copy, with the counts of what changed. The source is never written. |
+| `scaffold_theme` | A new theme folder to edit, as `--init-theme` makes it. |
+
+None of the three lets an argument become a CLI option: a path, ref or folder that starts with `-` is refused before the CLI runs.
 
 ## Exporting vs releasing
 

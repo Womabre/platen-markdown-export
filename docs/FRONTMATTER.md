@@ -17,6 +17,9 @@ Keys a document leaves out can come from `frontmatterDefaults` in a
 `platen-markdown-export.json` beside or above it; see
 [TEMPLATES.md](TEMPLATES.md#frontmatter-defaults).
 
+A profile in that same file, chosen with `--profile <name>`, replaces keys the
+document does set, for that one export; see [Profiles](../README.md#profiles).
+
 The full key list is also available as a JSON Schema:
 `platen-markdown-export --frontmatter-schema`, or `schema/frontmatter.schema.json`
 in the package.
@@ -31,6 +34,8 @@ Footer:                              # default: "page N of M"
 Lang: en                             # en, nl, de, fr, es (glossary, caption, appendix and page-ref labels)
 Mode: pdf                            # pdf, html, debug — comma-separated allowed
 Export On Save: false                # VS Code only: keep this document out of export-on-save
+Output Pattern: "{title}_Rev{revision}" # name of the exported file; quote it. Tokens: {name}, {title},
+                                     # {revision}, {status}, {date}, {audience}, {profile}, {lang}
 Status: Work In Progress             # see "Revision workflow" below
 
 Document Info:                       # rendered on the cover page
@@ -99,6 +104,8 @@ PDF Variant: pdf/a-2b                # tags the PDF as a conformance level (PDF/
 Attach Source: true                  # embeds this Markdown file in the PDF
 PDF Forms: true                      # checkboxes and open sign-off cells can be filled in
 Document Register: true              # table of the documents included whole, after the TOC
+Audience: customer                   # who the document is for: decides which "::: only" and
+                                     # "::: except" blocks are exported; --audience wins
 Approvals:                           # sign-off table before the TOC, or where [!approvals] stands
     - { Role: Approved, Name: J. Jansen, Date: 2026-12-03 }
 Review Date: 2027-03-01              # past this day the export warns and --lint reports review-overdue
@@ -122,7 +129,7 @@ Variables:                           # {{Name}} substitutions applied to the bod
 
 ### Document controls
 
-Seven optional switches, all off unless set. Each theme's `sample *.md` enables all of them, so the bundled sample PDFs double as a live reference.
+Optional switches, all off unless set. Each theme's `sample *.md` enables all of them, so the bundled sample PDFs double as a live reference.
 
 | Key                  | Effect                                                                                                                                                                                            |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -150,8 +157,10 @@ Seven optional switches, all off unless set. Each theme's `sample *.md` enables 
 | `Variables File`     | A JSON or YAML file of `{{Name}}` values, relative to the document. The document's own `Variables` win. See below.                                                                                 |
 | `Subject`            | One line saying what the document is about: the PDF's Subject, and `<meta name="description">` in the HTML export.                                                                                  |
 | `Keywords`           | Search words, as a list or a comma-separated string: the PDF's Keywords, and `<meta name="keywords">` in the HTML export.                                                                           |
+| `Output Pattern`     | Name of the exported file, without its extension, beside the document. Tokens: `{name}`, `{title}`, `{revision}`, `{status}`, `{date}`, `{audience}`, `{profile}`, `{lang}`. An unknown token exits 2. `--output-pattern` and `--output` win. Text with tokens, in quotes. Default: `<name>_Rev<revision>`. |
+| `Audience`           | The audience an export is for when `--audience` or a profile does not choose one. Decides which `::: only` and `::: except` blocks are in the output. With no audience at all, `only` blocks are left out with a warning. One name, or `all`; no default. |
 
-Two related print features need no frontmatter switch:
+Related print features that need no frontmatter switch:
 
 - **Cross-references with page numbers** — add `{.page-ref}` to any internal link and the resolved page number is appended at export time: `See [the sizing table](#sizing){.page-ref}` → "See the sizing table (page 12)". The word follows `Lang`: `nl` gives "(blz. 12)", `de` "(S. 12)", `fr` "(p. 12)", `es` "(pág. 12)".
 - **Numbered references** — add `{.ref}` to a link to a caption or a heading and it renders the target's own label: `See [](#fig-pump){.ref}` → "See Figure 3". Give the caption its id on the caption line: `Figure: Pump layout {#fig-pump}`. The word follows `Lang`. Combines with `{.page-ref}`.
