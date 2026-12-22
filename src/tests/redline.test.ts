@@ -19,6 +19,7 @@ before(() => {
     tmpDir  = fs.mkdtempSync(path.join(os.tmpdir(), 'platen-redline-test-'));
     docFile = path.join(tmpDir, 'doc.md');
     fs.writeFileSync(path.join(tmpDir, 'part.md'), '## Included Part\n\nINCLUDED-SENTINEL\n');
+    fs.writeFileSync(path.join(tmpDir, 'extra.md'), 'EXTRA-SENTINEL\n');
     fs.writeFileSync(path.join(tmpDir, 'pic.png'), Buffer.from(PIC_B64, 'base64'));
 });
 
@@ -36,11 +37,11 @@ async function render(body: string): Promise<string> {
 
 /**
  * Runs a real `--diff` export (`main()`, html mode, no source write) in a
- * fresh folder holding pic.png and part.md, and returns the redline HTML.
+ * fresh folder holding pic.png, part.md and extra.md, and returns the redline HTML.
  */
 async function exportRedline(name: string, oldBody: string, newBody: string, extra: string[] = []): Promise<string> {
     const folder = fs.mkdtempSync(path.join(tmpDir, `${name}-`));
-    for (const f of ['pic.png', 'part.md']) fs.copyFileSync(path.join(tmpDir, f), path.join(folder, f));
+    for (const f of ['pic.png', 'part.md', 'extra.md']) fs.copyFileSync(path.join(tmpDir, f), path.join(folder, f));
     const head = '---\nTitle: Redline\nMode: html\n---\n\n';
     fs.writeFileSync(path.join(folder, 'doc.md'), head + newBody);
     fs.writeFileSync(path.join(folder, 'old.md'), head + oldBody);
@@ -447,7 +448,8 @@ describe('redlineBody: deleted blocks are text, never live', () => {
     it('a deleted indented code block cannot be expanded by the include pass', async () => {
         const { html } = await deleted('    [!include](part.md)');
         assert.ok(!html.includes('INCLUDED-SENTINEL'), html);
-        assert.match(inside(html, 'div', 'rev-removed'), /<pre[\s\S]*\[!include\]\(part\.md\)[\s\S]*<\/pre>/);
+        // A word joiner (U+2060, zero width) after the bracket defuses the line and reads the same.
+        assert.match(inside(html, 'div', 'rev-removed'), /<pre[\s\S]*\[\u2060?!include\]\(part\.md\)[\s\S]*<\/pre>/);
     });
 
     it('a deleted $$ block cannot be expanded by the include pass and is not rendered as a formula', async () => {
@@ -553,6 +555,54 @@ describe('main() --diff: deleted content reads no file', () => {
     });
 });
 
+describe('main() --diff: a deleted block at any indentation runs no directive', () => {
+    const fence = (indent: string): string =>
+        ['```', '[!include](extra.md)', '[!approvals]', '```'].map(l => indent + l).join('\n');
+
+    /** The text of every code block, entities decoded and invisible format characters dropped. */
+    const codeText = (html: string): string => [...html.matchAll(/<pre[^>]*>([\s\S]*?)<\/pre>/g)]
+        .map(m => m[1].replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&'))
+        .join('\n').replace(/[\u200B-\u200D\u2060\uFEFF]/g, '');
+
+    const cases: Array<[string, string, string]> = [
+        ['inside a kept admonition (indented 4)',
+            `!!! note "Keep"\n    first para\n\n${fence('    ')}\n\n    last para\n`,
+            '!!! note "Keep"\n    first para\n\n    last para\n'],
+        ['in a deleted `10.` item (content indent 4)',
+            `9. nine\n10. ten\n\n${fence('    ')}\n`,
+            '9. nine\n'],
+        ['in a deleted nested item (`- a` / `  - b`)',
+            `- a\n  - b\n\n${fence('    ')}\n`,
+            '- a\n'],
+        ['inside a ::: container nested in a list item',
+            `-   a\n\n    ::: note T\n    kept\n\n${fence('    ')}\n    :::\n`,
+            '-   a\n\n    ::: note T\n    kept\n    :::\n'],
+        ['indented with tabs inside a kept admonition',
+            `!!! note "Keep"\n\tfirst para\n\n${fence('\t')}\n\n\tlast para\n`,
+            '!!! note "Keep"\n\tfirst para\n\n\tlast para\n'],
+    ];
+
+    it('no line emitted for deleted content starts, at any indentation, as a raw directive or an abbreviation definition', () => {
+        const old = `!!! note "Keep"\n    first para\n\n    \`\`\`\n    [!include](extra.md)\n    [!toc]\n    *[ZXQ]: Zebra\n    \`\`\`\n\n    last para\n`;
+        const { body } = redlineBody(old, '!!! note "Keep"\n    first para\n\n    last para\n');
+        const live = body.split('\n').filter(l => /^[ \t]*(?:\[!|\*\[)/.test(l));
+        assert.deepEqual(live, [], body);
+        assert.equal(count(body, /\u2060/), 3, body);
+    });
+
+    for (const [name, oldBody, newBody] of cases) {
+        it(`${name}: no file is read, no approvals warning, the directives shown as code`, async () => {
+            // --strict turns the "[!approvals] has nothing to show" warning into exit 6.
+            const html = await exportRedline('directive', oldBody, newBody, ['--strict']);
+            assert.ok(!html.includes('EXTRA-SENTINEL'), `extra.md was included:\n${html}`);
+            const code = codeText(html);
+            assert.ok(code.includes('[!include](extra.md)'), `the include is not shown as code:\n${html}`);
+            assert.ok(code.includes('[!approvals]'), `the approvals directive is not shown as code:\n${html}`);
+            assert.ok(html.includes('rev-removed'), html);
+        });
+    }
+});
+
 // ── 10. Scale ─────────────────────────────────────────────────────────────────
 
 /** `n` paragraphs of 30 words, each drawn from a vocabulary no other call with a different `tag` shares. */
@@ -563,12 +613,14 @@ function paragraphs(n: number, tag: string): string[] {
 }
 
 describe('redlineBody: scale', () => {
-    it('a fully rewritten document of 1,500 paragraphs finishes well within 5 s', () => {
+    it('a fully rewritten document of 5,000 paragraphs finishes well within 5 s', () => {
+        // About 0.3 s with the pairing scan bounded; unbounded it is quadratic
+        // and takes about 15 s, so the limit leaves a slow runner 15x headroom.
         const started = Date.now();
-        const { stats } = redlineBody(paragraphs(1500, 'o').join('\n\n') + '\n', paragraphs(1500, 'n').join('\n\n') + '\n');
+        const { stats } = redlineBody(paragraphs(5000, 'o').join('\n\n') + '\n', paragraphs(5000, 'n').join('\n\n') + '\n');
         const elapsed = Date.now() - started;
         assert.ok(elapsed < 5000, `took ${elapsed} ms`);
-        assert.equal(stats.added + stats.removed + stats.changed > 0, true);
+        assert.deepEqual(stats, { added: 5000, removed: 5000, changed: 0 });
     });
 
     it('past the alignment cap an unchanged block is never marked or counted', () => {
@@ -608,9 +660,17 @@ describe('redlineBody: scale', () => {
         assert.ok(result.body.includes('new'));
     });
 
-    for (const [name, line] of [['blockquote', '> '], ['list', '- ']] as const) {
+    it('one line padded with 450 spaces is not nesting: the rest of the document is still compared', () => {
+        const pad = ' '.repeat(450);
+        const { stats, body } = redlineBody(`Para one alpha.\n\n${pad}padded\n\nPara two.\n`, `Para one beta.\n\n${pad}padded\n\nPara two.\n`);
+        assert.deepEqual(stats, { added: 0, removed: 0, changed: 1 }, body);
+        assert.match(body, /<del>alpha\\?\.<\/del> <ins>beta\.<\/ins>/, body);
+    });
+
+    for (const [name, line] of [['blockquote', '> '], ['list', '- '], ['admonition', '!!! note ']] as const) {
         it(`thousands of nested ${name} levels degrade to removed + added instead of crashing`, () => {
-            const deep = (w: string) => Array.from({ length: 6000 }, (_, k) => (name === 'list' ? '  '.repeat(k) + line : line.repeat(k + 1)) + w).join('\n') + '\n';
+            const indent = (k: number): string => (name === 'list' ? '  ' : '    ').repeat(k);
+            const deep = (w: string) => Array.from({ length: 6000 }, (_, k) => (name === 'blockquote' ? line.repeat(k + 1) : indent(k) + line) + w).join('\n') + '\n';
             const started = Date.now();
             const result = redlineBody(deep('old'), deep('new'));
             assert.ok(Date.now() - started < 5000, `took ${Date.now() - started} ms`);

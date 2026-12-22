@@ -18,6 +18,17 @@
  * block with no language; a deleted HTML block is its source in one; a deleted
  * container, admonition or HTML wrapper shows its opening line as struck text
  * and keeps none of it. Fidelity on the deleted side is the price of that.
+ * The fence of such a code block is not trusted to protect it: the pipeline's
+ * raw passes skip a fence only at up to 3 columns of indentation, and a deleted
+ * block keeps the indentation of the frame it was in. So every line in it that
+ * a raw pass would act on (`[!include]`, `[!approvals]`, any `[!…]`, an
+ * abbreviation definition) gets a zero-width word joiner after its first
+ * character, and reads the same (`inertCodeBlock`).
+ *
+ * A block left open at the end of a document (a fence, a formula, a comment, a
+ * `:::` container, a raw `<script>`/`<pre>`/`<style>`/`<textarea>`) gets its
+ * closer appended where the redline writes it, so it cannot swallow the
+ * wrappers and blocks the redline puts after it (`missingCloser`).
  *
  * Shape of the work:
  *  1. Both bodies are parsed into a light block tree: leaves (paragraph,
@@ -240,16 +251,28 @@ class TooDeep extends Error {}
 
 let parseDepth = 0;
 
-/**
- * A run of `>` and indentation this long at the start of a line, outside a
- * fence, can only be nesting past `MAX_PARSE_DEPTH` (or code indented further
- * than any page is wide). Each level of the parse re-reads such a prefix, so
- * it is refused up front, in linear time, instead of at depth 100.
- */
-const DEEP_PREFIX_RE = new RegExp(`^[ \\t>]{${4 * MAX_PARSE_DEPTH},}`);
+/** A list item's marker, or an admonition's opener, after its indentation. */
+const NESTING_MARKER_RE = /^([ \t]*)(?:([-*+]|\d{1,9}[.)])(?=[ \t]|$)|!!![ \t])/;
 
+/** The column a run of spaces and tabs reaches, a tab stopping at the next multiple of 4. */
+function columnOf(ws: string): number {
+    let col = 0;
+    for (const ch of ws) col = ch === '\t' ? col + 4 - (col % 4) : col + 1;
+    return col;
+}
+
+/**
+ * Refuses, in linear time, a body that nests deeper than `MAX_PARSE_DEPTH`
+ * through indentation: each level of the parse re-reads the lines below it, so
+ * a list or admonitions nested thousands deep would take minutes before the
+ * parse itself reached depth 100. Only real nesting counts: the `>` of a
+ * blockquote, and the list items and admonitions still open (a stack of their
+ * content columns, closed by a line indented less). Bare indentation, however
+ * deep, is code or padding and is no nesting. Fenced lines are skipped.
+ */
 function assertShallow(lines: readonly string[]): void {
     let fence: { char: string; len: number } | null = null;
+    const open: number[] = [];
     for (const line of lines) {
         if (fence) {
             const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
@@ -257,11 +280,19 @@ function assertShallow(lines: readonly string[]): void {
             continue;
         }
         if (isFenceOpen(line)) {
-            const open = FENCE_RE.exec(line)!;
-            fence = { char: open[1][0], len: open[1].length };
+            const opener = FENCE_RE.exec(line)!;
+            fence = { char: opener[1][0], len: opener[1].length };
             continue;
         }
-        if (DEEP_PREFIX_RE.test(line)) throw new TooDeep();
+        if (isBlank(line)) continue;
+        const quotes = (/^(?:[ \t]*>)*/.exec(line)![0].match(/>/g) ?? []).length;
+        if (quotes === 0) {
+            const marker = NESTING_MARKER_RE.exec(line);
+            const col = columnOf(marker ? marker[1] : /^[ \t]*/.exec(line)![0]);
+            while (open.length && col < open[open.length - 1]) open.pop();
+            if (marker) open.push(col + (marker[2] ? marker[2].length + 1 : 4));
+        }
+        if (quotes + open.length > MAX_PARSE_DEPTH) throw new TooDeep();
     }
 }
 
@@ -1229,10 +1260,28 @@ function headingText(body: readonly string[]): string[] {
 }
 
 /** A fenced block that shows `lines` verbatim and can never be anything else. */
-function asCodeBlock(lines: readonly string[], lang: string): string[] {
+/**
+ * A line the pipeline would act on before Markdown is parsed, wherever it
+ * stands: `[!include](…)`, `[!approvals]` or any later `[!…]` directive, and an
+ * abbreviation definition `*[…]:`. Those passes skip a fence only when it is
+ * indented at most 3 columns, and the redline puts a deleted block inside the
+ * frame it was in, so a fence can land deeper than that.
+ */
+const RAW_DIRECTIVE_RE = /^[ \t]*(?:\[(?=!)|\*(?=\[))/;
+
+/** U+2060 WORD JOINER: zero width and never a line break, so the line reads as written. */
+const WORD_JOINER = '\u2060';
+
+/**
+ * Deleted content as a plain code block with no language, so nothing renders
+ * it. Each line a raw pass would act on gets a word joiner after its first
+ * bracket or star: the reader sees the same characters, and no pattern of the
+ * pipeline matches the line at any indentation. The fence is not relied on.
+ */
+function inertCodeBlock(lines: readonly string[]): string[] {
     const longest = Math.max(0, ...lines.flatMap(l => [...l.matchAll(/`+/g)].map(m => m[0].length)));
     const fence = '`'.repeat(Math.max(3, longest + 1));
-    return [`${fence}${lang}`, ...lines, fence];
+    return [fence, ...lines.map(l => l.replace(RAW_DIRECTIVE_RE, (m: string) => m + WORD_JOINER)), fence];
 }
 
 function markCaption(caption: Leaf, mark: Mark): string[] {
@@ -1274,7 +1323,7 @@ function markLeafBody(node: Leaf, mark: Mark): string[] {
             // Deleted: a plain code block of what it showed, with no language, so
             // nothing renders it (a diagram, a formula) and no raw-Markdown pass
             // (includes, the glossary) reads inside it.
-            return mark === 'ins' ? bodyAsWritten(node) : asCodeBlock(deletedSource(node), '');
+            return mark === 'ins' ? bodyAsWritten(node) : inertCodeBlock(deletedSource(node));
         case 'heading': {
             if (mark === 'del') return markLines(headingText(node.body), 'del');
             if (!ATX_RE.test(node.body[0])) return [...markLines(node.body.slice(0, -1), 'ins'), node.body[node.body.length - 1]];
@@ -1284,7 +1333,7 @@ function markLeafBody(node: Leaf, mark: Mark): string[] {
         case 'table':
             return markTable(node.body, mark);
         case 'html':
-            return mark === 'ins' ? bodyAsWritten(node) : asCodeBlock(node.body, '');
+            return mark === 'ins' ? bodyAsWritten(node) : inertCodeBlock(node.body);
         case 'directive':
         case 'abbr':
             return mark === 'ins' ? [...node.body] : markLines(node.body, 'del');
@@ -1620,7 +1669,7 @@ export function redlineBody(oldBody: string, newBody: string): RedlineResult {
         // comparison falls back to the coarsest correct answer, the old body
         // removed (as inert text) and the new one added as written.
         if (!(err instanceof TooDeep) && !(err instanceof RangeError)) throw err;
-        const lines = [...wrap('rev-removed', asCodeBlock(oldLines, '')), '', ...wrap('rev-added', newLines), ''];
+        const lines = [...wrap('rev-removed', inertCodeBlock(oldLines)), '', ...wrap('rev-added', newLines), ''];
         return { body: lines.join(eol), stats: { added: 1, removed: 1, changed: 0 } };
     } finally {
         bagCache.clear();
