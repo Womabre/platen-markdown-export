@@ -120,6 +120,11 @@ Options:
                            a bar in the margin. Written beside the normal
                            output as <name>_Rev<r>_redline.<ext>; the source
                            document is never modified
+      --profile <name>     Use a named set of settings from the "profiles" of a
+                           platen-markdown-export.json beside or above the
+                           document: theme, style, mode, audience,
+                           outputPattern and frontmatter. It wins over the
+                           document; any flag given here wins over it
       --output-pattern <pattern>
                            Name the output after the document instead of
                            <name>_Rev<revision>: {name}, {title}, {revision},
@@ -221,7 +226,7 @@ Exit codes:
 const VALUE_FLAGS = ['-i', '--input', '-s', '--stylesheet', '-o', '--output', '--theme', '--mode', '--dpi',
                      '--pdf-variant', '--infographic-icons', '--theme-path', '--release-note', '--answers',
                      '--template', '--template-path', '--lint-skip', '--diff', '--init-theme',
-                     '--preview-kit', '--preview-format', '--audience', '--output-pattern'];
+                     '--preview-kit', '--preview-format', '--audience', '--output-pattern', '--profile'];
 
 interface ArgToken {
     /** The option itself, with any `=value` split off. */
@@ -525,6 +530,7 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
     let lintSkipRaw: string | null = null;
     let diff:        string | null = null;
     let audienceRaw: string | null = null;
+    let profile:     string | null = null;
     let outputPattern: OutputPattern | null = null;
     let lint                      = false;
     const themePaths: string[] = [];
@@ -581,6 +587,7 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
             case '--release-note':          releaseNote = required(flag, value); break;
             case '--lint-skip':             lintSkipRaw = required(flag, value); break;
             case '--diff':                  diff        = required(flag, value); break;
+            case '--profile':               profile     = required(flag, value); break;
             case '--output-pattern':        outputPattern = parseOutputPattern(required(flag, value)); break;
             case '--audience':              audienceRaw = required(flag, value); break;
             case '--lint':                  lint        = bare(flag, value); break;
@@ -644,7 +651,7 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
                  clearCache: clearCacheFlag, strict: false, inspect: false,
                  previewCover: false, remoteImages: true,
                  releaseNote: null, themePaths, pdfVariant: null, infographicIcons: null,
-                 lint: false, lintSkip: [], diff: null, audience: null, outputPattern: null };
+                 lint: false, lintSkip: [], diff: null, audience: null, outputPattern: null, profile: null };
     }
 
     // Positional fallback: [stylesheet] <input>...
@@ -731,7 +738,8 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
     if (previewCover) {
         const clash = [inspect && '--inspect', watch && '--watch', release && '--release',
                        open && '--open', output !== null && '--output', mode !== null && '--mode',
-                       audience !== null && '--audience', outputPattern !== null && '--output-pattern']
+                       audience !== null && '--audience', outputPattern !== null && '--output-pattern',
+                       profile !== null && '--profile']
             .filter((f): f is string => Boolean(f));
         if (clash.length)
             throw new ExitError(`Error: --preview-cover cannot be combined with ${clash.join(', ')}\n`, 2);
@@ -764,5 +772,5 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
              releaseNote, themePaths,
              pdfVariant: pdfVariantRaw,
              infographicIcons: infographicIconsRaw as InfographicIconProvider | null,
-             lint, lintSkip, diff, audience, outputPattern };
+             lint, lintSkip, diff, audience, outputPattern, profile };
 }

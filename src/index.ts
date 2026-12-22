@@ -53,6 +53,7 @@ import { startWatch }             from './watch';
 import { spawn } from 'child_process';
 import { nonNodeChildEnv } from './childenv';
 import { sameAudience }             from './audience';
+import { resolveProfile, type Profile } from './profiles';
 import { outputNameFrom, parseOutputPattern, type OutputPattern } from './output-pattern';
 import { validate }                 from './validate';
 import { writeFileAtomic }          from './fsutil';
@@ -664,7 +665,7 @@ async function reportLint(o: {
  */
 export async function main(opts: { inWatch?: boolean; argv?: string[]; now?: Date } = {}): Promise<ExportResult> {
     const now = opts.now ?? new Date();
-    const { inputFile, batch, stylesheetPath: cliStylesheet, theme: cliTheme, mode: cliMode, output: cliOutput, dpi: cliDpi, pdfVariant: cliPdfVariant, infographicIcons: cliInfographicIcons, quiet, open, noBump, release, tag, noRevisionBump, setup, checkSetup, json, watch, dryRun, clearCache: clearCacheFlag, strict, inspect, previewCover, remoteImages, releaseNote, themePaths, lint, lintSkip, diff, audience: cliAudience, outputPattern: cliPattern } = parseArgs(opts.argv);
+    const { inputFile, batch, stylesheetPath: cliStylesheet, theme: cliTheme, mode: cliMode, output: cliOutput, dpi: cliDpi, pdfVariant: cliPdfVariant, infographicIcons: cliInfographicIcons, quiet, open, noBump, release, tag, noRevisionBump, setup, checkSetup, json, watch, dryRun, clearCache: clearCacheFlag, strict, inspect, previewCover, remoteImages, releaseNote, themePaths, lint, lintSkip, diff, audience: cliAudience, outputPattern: cliPattern, profile: profileName } = parseArgs(opts.argv);
     // `--lint --json` is read by a program: stdout carries the document and nothing else.
     setQuiet(quiet || (lint && json));
     // Per run, so a --watch loop judges each export on its own rather than
@@ -756,8 +757,14 @@ export async function main(opts: { inWatch?: boolean; argv?: string[]; now?: Dat
 
     // `frontmatterDefaults` from the config files beside and above the document
     // fill in what it does not set itself — see projectconfig.ts.
-    const defaults = discoveredFrontmatterDefaults(path.dirname(path.resolve(markdownFile ?? inputFile)));
-    const documentFm = extractFrontmatter(markdownFile, source?.content, defaults.values);
+    const documentDir = path.dirname(path.resolve(markdownFile ?? inputFile));
+    const defaults = discoveredFrontmatterDefaults(documentDir);
+    const profile = profileName === null ? null : resolveProfile(profileName, documentDir);
+    if (profile) log(`Profile    : ${profile.name} from ${profile.file}`);
+    const documentFm = markdownFile || !profile
+        ? extractFrontmatter(markdownFile, source?.content, defaults.values, profile?.overrides)
+        // An HTML input has no frontmatter, so the profile's is all there is.
+        : extractFrontmatter(inputFile, '', {}, profile.overrides);
     const fm: FrontmatterData = { ...documentFm, audience: cliAudience ?? documentFm.audience };
     logDefaultsUsed(defaults, markdownFile, source?.content);
     // Only what `main()` itself still reads: `logStartupSummary` takes the whole
@@ -821,13 +828,16 @@ export async function main(opts: { inWatch?: boolean; argv?: string[]; now?: Dat
     // `--output` names the file itself, so a pattern under it is not even read.
     const pattern = cliOutput ? null
         : cliPattern ?? (fm.outputPattern === null ? null : parseOutputPattern(fm.outputPattern, 'Output Pattern'));
+    const fromProfile = (key: string, flag: unknown): boolean =>
+        flag === null && Object.keys(profile?.overrides ?? {}).some(k => k.toLowerCase() === key);
 
     // Everything from here to the output paths is decision-making with no I/O,
     // so it lives in plan.ts where it can be tested on its own.
     const ordinaryPlan = resolveExportPlan({
         inputFile, htmlFile, revision,
         audienceMark,
-        patternName: pattern && patternNameFor(pattern, fm, htmlFile, audienceMark),
+        patternName: pattern && patternNameFor(pattern, fm, htmlFile, profile, audienceMark, {
+            audience: fromProfile('audience', cliAudience), pattern: fromProfile('output pattern', cliPattern) }),
         cliTheme, fmTheme: theme,
         cliStylesheet, themeStylesheetFile: activeTheme.stylesheetFile,
         cliMode, fmMode: fm.mode,
@@ -1181,14 +1191,29 @@ function logDefaultsUsed(defaults: FrontmatterDefaults, markdownFile: string | n
     for (const [file, keys] of byFile) log(`Frontmatter defaults from ${file}: ${keys.join(', ')}`);
 }
 
-/** The name `pattern` gives this document's output, the audience added when the pattern leaves it out. */
-function patternNameFor(pattern: OutputPattern, fm: FrontmatterData, htmlFile: string, audienceMark: string | null): string {
-    const saysAudience = pattern.parts.some(p => 'token' in p && p.token === 'audience');
+/**
+ * The name `pattern` gives this document's output.
+ *
+ * An audience other than the document's own is added when the pattern does not
+ * tell it apart, or an internal export would replace the customer's. A profile
+ * that sets both the audience and the pattern has named that export itself, and
+ * so has a pattern with `{profile}` when the audience is the profile's.
+ */
+function patternNameFor(
+    pattern: OutputPattern,
+    fm: FrontmatterData,
+    htmlFile: string,
+    profile: Profile | null,
+    audienceMark: string | null,
+    fromProfile: { audience: boolean; pattern: boolean },
+): string {
+    const says = (token: string): boolean => pattern.parts.some(p => 'token' in p && p.token === token);
+    const told = says('audience') || (fromProfile.audience && (fromProfile.pattern || says('profile')));
     return outputNameFrom(pattern, {
         name: baseNameOf(htmlFile), title: fm.title, revision: fm.revision, status: fm.status,
         date: fm.revisions.at(-1)?.date || fm.date || new Date(),
-        audience: fm.audience, profile: null, lang: fm.lang,
-    }, saysAudience ? null : audienceMark);
+        audience: fm.audience, profile: profile?.name, lang: fm.lang,
+    }, told ? null : audienceMark);
 }
 
 export function describeDocument(fm: FrontmatterData, file: string | null, now: Date = new Date(), reviewMarks = 0): Record<string, unknown> {

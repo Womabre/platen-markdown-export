@@ -20,6 +20,16 @@ Which keys the exporter reads, where defaults come from, how a document is scaff
 - `NOT_DEFAULTABLE` keeps out the revision machinery, `Title`, `Mode` and `Export On Save`. The extension decides export-on-save from the document's text, so a default `Mode` would export from the CLI and never on save.
 - Known gap: the live preview (`preview-plugin.ts`) selects its stylesheet from the document text and does not see defaults.
 
+## Profiles (`profiles.ts`)
+
+`--profile` turns a named object from the config files into frontmatter, which `extractFrontmatter` puts **over** the document's own (`withOverrides`), where `frontmatterDefaults` go under it. Nothing downstream knows profiles exist, except the output name.
+
+- **Precedence:** flag, profile, document, default. A new flag with a frontmatter counterpart gets this for free as long as the flag wins over `fm`.
+- **The source write-back must not see it.** It re-reads the document's text, never `fm`. `profiles.test.ts` compares the document after `--release` with and without a profile, byte for byte.
+- `NOT_IN_A_PROFILE` lists the keys that are the document's account of its own history.
+- A profile that was asked for by name and cannot be used is exit 2, unlike a bad default, which warns. One that was not asked for is not judged.
+- `fm.documentAudience` is the audience before the profile. The output name marks an audience that differs from it.
+
 ## Question-answering surfaces
 
 Tooling has to know things about a document before acting on it, and must not grow its own YAML reader or theme resolver to find out.

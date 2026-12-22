@@ -65,6 +65,10 @@ _Avoid_: document list, index (the caption indexes are the lists of tables and f
 The readers one export is for, by name. It decides which audience blocks are in that export. The document's own audience is the one its frontmatter names.
 _Avoid_: target group, reader, variant
 
+**Profile**:
+A named set of export settings a project keeps for one kind of export. It replaces what the document says for that export only, and never becomes part of the document.
+_Avoid_: preset, configuration, environment
+
 **Audience block**:
 A part of the document marked with who it is for (`only`) or who it is not for (`except`). An export leaves it out, without a trace, for the readers it is not for.
 _Avoid_: conditional block, hidden block

@@ -422,6 +422,8 @@ export interface ParsedArgs {
      * document. The source document is opened read-only for the run.
      */
     diff: string | null;
+    /** `--profile`: the named set of settings from a config file. Null when not given. */
+    profile: string | null;
     /** `--output-pattern`, already checked. Wins over the `Output Pattern` key. Null when not given. */
     outputPattern: OutputPattern | null;
     /** `--audience`: who this export is for. Wins over the `Audience` key. Null when not given. */

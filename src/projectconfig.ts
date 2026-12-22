@@ -45,6 +45,8 @@ export interface ProjectConfig {
     templatePaths?: string[];
     /** Frontmatter keys applied to every document under this config that does not set them itself. */
     frontmatterDefaults?: Record<string, unknown>;
+    /** Named sets of settings, chosen with `--profile` (profiles.ts). */
+    profiles?: Record<string, unknown>;
 }
 
 /**
@@ -171,7 +173,7 @@ export function discoveredThemeRoots(
 }
 
 /** Every config file that applies to `fromDir`, nearest project file first, the user config last. */
-function configFiles(fromDir: string, platform: NodeJS.Platform, env: NodeJS.ProcessEnv, home: string): string[] {
+export function configFiles(fromDir: string, platform: NodeJS.Platform, env: NodeJS.ProcessEnv, home: string): string[] {
     const files = [...findProjectConfigs(fromDir)];
     const user = userConfigPath(platform, env, home);
     if (user) files.push(user);

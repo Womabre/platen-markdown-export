@@ -556,6 +556,28 @@ export function withDefaults(attributes: unknown, defaults: Record<string, unkno
     return out;
 }
 
+/**
+ * `attributes` with the values of a profile put over them (profiles.ts).
+ *
+ * The mirror of `withDefaults`: here the override wins. `Variables` and
+ * `Document Info` are merged per name, so a profile can change one variable or
+ * add one cover detail and keep the rest of the document's.
+ */
+export function withOverrides(attributes: Record<string, unknown>, overrides: Record<string, unknown>): Record<string, unknown> {
+    const out = { ...attributes };
+    for (const [key, value] of Object.entries(overrides)) {
+        const own = Object.keys(out).find(k => k.toLowerCase() === key.toLowerCase()) ?? key;
+        const mine = out[own];
+        const merges = ['variables', 'document info'].includes(key.toLowerCase());
+        if (!merges || !isPlainObject(mine) || !isPlainObject(value)) { out[own] = value; continue; }
+        // The labels of `Document Info` are read in any casing, variables are not.
+        const nameIn = (name: string): string => key.toLowerCase() === 'variables' ? name
+            : Object.keys(mine).find(k => k.toLowerCase() === name.toLowerCase()) ?? name;
+        out[own] = { ...mine, ...Object.fromEntries(Object.entries(value).map(([name, v]) => [nameIn(name), v])) };
+    }
+    return out;
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
     return !!value && typeof value === 'object' && !Array.isArray(value);
 }
@@ -570,11 +592,13 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  *               export has succeeded.
  * @param defaults `frontmatterDefaults` from the document's config files;
  *               see `withDefaults`.
+ * @param overrides The frontmatter of the profile in use; see `withOverrides`.
  */
 export function extractFrontmatter(
     markdownFile: string | null,
     source?: string,
     defaults: Record<string, unknown> = {},
+    overrides: Record<string, unknown> = {},
 ): FrontmatterData {
     const empty: FrontmatterData = {
         title: '', documentInfo: [], revisions: [], revisionsVisible: 3,
@@ -598,7 +622,8 @@ export function extractFrontmatter(
     // A misspelled key is read by nobody, so it is reported here or nowhere.
     // Only the document's own keys: defaults were checked where they were read.
     for (const warning of unknownKeyWarnings(own)) log(warning);
-    const attributes = withDefaults(own, defaults);
+    const documented = withDefaults(own, defaults);
+    const attributes = withOverrides(documented, overrides);
     const at   = reader(attributes);
     const info = (at('Document Info') ?? {}) as Record<string, unknown>;
     const atInfo = reader(info);
@@ -633,7 +658,10 @@ export function extractFrontmatter(
 
     const fileVariables = loadVariablesFile(at('Variables File'), path.dirname(markdownFile));
 
-    const documentAudience = readAudience(at('Audience'));
+    // Two values: the output name marks an audience that is not the document's own.
+    const documentAudience = readAudience(reader(documented)('Audience'));
+    const audience = attributes === documented || !Object.keys(overrides).some(k => k.toLowerCase() === 'audience')
+        ? documentAudience : readAudience(at('Audience'));
 
     // Theme selects the brand package (a simple name); resolved in index.ts.
     const themeRaw = at('Theme');
@@ -716,7 +744,7 @@ export function extractFrontmatter(
         documentRegister: parseBool(at('Document Register')),
         attachSource:     parseSwitch('Attach Source', at('Attach Source')),
         pdfForms:         parseSwitch('PDF Forms', at('PDF Forms')),
-        audience:         documentAudience,
+        audience,
         documentAudience,
         outputPattern:    readOutputPattern(at('Output Pattern')),
         tocDepth:         parseTocDepth(at('TOC Depth')),
