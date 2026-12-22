@@ -39,6 +39,7 @@ import { REDLINE_CSS } from './redline';
 import { buildRedline, hasRedline, redlineOutputPath, type Redline } from './redline-run';
 import { prepareReleaseTag, commitAndTag, type ReleaseTag } from './release-tag';
 import { startServer, exportPdf, colorEmojiRenderingSupported, allowedProtocolsSupported, weasyprintSupports } from './weasyprint';
+import { applyPdfForms, hasFormFields, pdfFormsProblem, PDF_FORMS_CSS } from './pdf-forms';
 import { attachSourceProblem, sourceAttachment, type PdfAttachment } from './pdf-attachments';
 import { startWatch }             from './watch';
 import { spawn } from 'child_process';
@@ -140,13 +141,14 @@ export async function renderDiagramsAndImages(
  * Colour and control passes both output modes need, in an order that matters:
  * the icon-colour passes rewrite class-driven accents into inline styles (which
  * WeasyPrint needs and the HTML export is happy with), and the task-list pass
- * swaps real `<input>` elements for glyphs.
+ * swaps real `<input>` elements for glyphs, or, for a PDF with `PDF Forms` on
+ * (`formLang` is then the document's language), for fields to fill in.
  */
-function applyInlineColorPasses(htmlContent: string): string {
+function applyInlineColorPasses(htmlContent: string, formLang: string | null = null): string {
     htmlContent = inlineAlertIconColors(htmlContent);
     htmlContent = inlineAdmonitionIconColors(htmlContent);
     htmlContent = inlineHexColorCode(htmlContent);
-    return replaceTaskListInputs(htmlContent);
+    return formLang === null ? replaceTaskListInputs(htmlContent) : applyPdfForms(htmlContent, formLang);
 }
 
 /**
@@ -255,7 +257,7 @@ export async function buildHtmlPipeline(
     htmlContent = inlineLocalStylesheet(htmlContent, stylesheetPath, true, deps);
 
     log('Inlining alert icon colors...');
-    htmlContent = applyInlineColorPasses(htmlContent);
+    htmlContent = applyInlineColorPasses(htmlContent, fm.pdfForms ? fm.lang : null);
 
     log('Injecting page CSS, cover CSS, fallback fonts, and icon fonts into <head>...');
     const footerDate          = revisions.at(-1)?.date ?? date;
@@ -282,6 +284,7 @@ export async function buildHtmlPipeline(
         `<style>${EMOJI_CSS}</style>`,
         `<style>${TABLE_FIT_CSS}</style>`,
         hasFrontBlocks(htmlContent) ? `<style>${FRONT_BLOCKS_CSS}</style>` : '',
+        fm.pdfForms ? `<style>${PDF_FORMS_CSS}</style>` : '',
         hasRedline(htmlContent) ? REDLINE_CSS : '',
         buildPageRefCss(fm.lang),
         buildStyleOverrideCss(style),
@@ -420,10 +423,12 @@ interface ExportOptions {
     open: boolean;
     /** The file to embed in the PDF, or null. */
     attachment: PdfAttachment | null;
+    /** Whether the document carries fields to fill in (pdf-forms.ts). */
+    forms: boolean;
 }
 
 async function runExport(htmlContent: string, opts: ExportOptions): Promise<void> {
-    const { weasyprintPath, htmlFile, pdfFile, dpi, pdfVariant, mode, open, attachment } = opts;
+    const { weasyprintPath, htmlFile, pdfFile, dpi, pdfVariant, mode, open, attachment, forms } = opts;
 
     // The processed document never needs to exist on disk: it is served from
     // memory, under the document's own directory so its relative asset
@@ -459,6 +464,7 @@ async function runExport(htmlContent: string, opts: ExportOptions): Promise<void
         // left un-inlined is fetched under the same guard as everything else.
         await exportPdf(weasyprintPath, urlFor(servedName), pdfFile, dpi, pdfVariant, proxyUrl, restrictProtocols, {
             attachment: attachment && { url: urlFor(attachment.name), relationship },
+            forms,
         });
         const elapsedS = ((Date.now() - opts.startMs) / 1000).toFixed(1);
         logResult(`${summarizePdf(pdfFile)} in ${elapsedS} s`);
@@ -1056,8 +1062,16 @@ export async function executeExport(o: ExecuteOptions): Promise<ExportResult> {
             }
         }
 
-        const processed = await buildHtmlPipeline(htmlContent, htmlFile, stylesheetPath, fm, coverPromise, fallbackFontsPromise, dependencies, o.now);
-        await runExport(processed, { weasyprintPath: weasyprintPath!, htmlFile, pdfFile: outputFile, dpi, pdfVariant, mode: pdfMode, startMs, open, attachment });
+        // Decided before the document is finished: without a form it needs the
+        // static checkboxes, not fields nobody can use.
+        const formsProblem = fm.pdfForms ? await pdfFormsProblem(pdfVariant, supports) : null;
+        if (formsProblem) log(formsProblem);
+        const pdfFm = { ...fm, pdfForms: fm.pdfForms && !formsProblem };
+
+        const processed = await buildHtmlPipeline(htmlContent, htmlFile, stylesheetPath, pdfFm, coverPromise, fallbackFontsPromise, dependencies, o.now);
+        const forms = pdfFm.pdfForms && hasFormFields(processed);
+        if (pdfFm.pdfForms && !forms) log('PDF Forms: the document has nothing to fill in');
+        await runExport(processed, { weasyprintPath: weasyprintPath!, htmlFile, pdfFile: outputFile, dpi, pdfVariant, mode: pdfMode, startMs, open, attachment, forms });
     }
 
     // Between the date stamp and the release: this is the one moment the file on

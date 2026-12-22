@@ -291,6 +291,8 @@ export interface FrontmatterData {
     documentRegister: boolean;
     /** Embed the Markdown source in the PDF — see pdf-attachments.ts. */
     attachSource: boolean;
+    /** Make checkboxes and open sign-off cells fillable in the PDF — see pdf-forms.ts. */
+    pdfForms: boolean;
     /** Deepest heading level (1–6) listed in the TOC; null = every level. */
     tocDepth: number | null;
     /** `PDF Variant` — a conformance level, validated against WeasyPrint's own enum. */

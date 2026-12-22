@@ -604,18 +604,21 @@ export const TABLE_FIT_CSS = `
     font-size: 0.8em;
 }`;
 
+/** A checkbox: one of markdown-it-task-lists', or one written by hand in the same spelling. */
+export const CHECKBOX_INPUT = /<input\b([^>]*)type="checkbox"([^>]*)>/gi;
+
+/** Whether a {@link CHECKBOX_INPUT} match is ticked. */
+export function isCheckedInput(match: ArrayLike<string>): boolean {
+    return /\bchecked\b/i.test(match[1] + match[2]);
+}
+
 /**
  * Replaces `<input type="checkbox">` elements produced by markdown-it-task-lists
- * with inline SVG checkboxes that WeasyPrint can render.
+ * with inline SVG checkboxes that WeasyPrint can render. With `PDF Forms` on,
+ * `applyPdfForms` (pdf-forms.ts) takes its place.
  */
 export function replaceTaskListInputs(html: string): string {
-    return html.replace(
-        /<input\b([^>]*)type="checkbox"([^>]*)>/gi,
-        (_match, before: string, after: string) => {
-            const isChecked = /\bchecked\b/i.test(before + after);
-            return isChecked ? CHECKED_SVG : UNCHECKED_SVG;
-        },
-    );
+    return html.replace(CHECKBOX_INPUT, (...match: string[]) => isCheckedInput(match) ? CHECKED_SVG : UNCHECKED_SVG);
 }
 
 // ── GitHub alert SVG icon color injection ─────────────────────────────────────

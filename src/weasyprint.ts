@@ -515,6 +515,8 @@ export interface PdfFeatures {
      * `relationship` is whether the binary has `--attachment-relationship`.
      */
     attachment?: { url: string; relationship: boolean } | null;
+    /** Make fields of the document's form controls — see pdf-forms.ts for which it has. */
+    forms?: boolean;
 }
 
 /**
@@ -534,6 +536,7 @@ export function buildWeasyprintArgs(
     const args = ['--optimize-images', '--dpi', String(dpi)];
     if (restrictProtocols) args.push('--allowed-protocols', WEASYPRINT_ALLOWED_PROTOCOLS);
     if (pdfVariant) args.push('--pdf-variant', pdfVariant);
+    if (features.forms) args.push('--pdf-forms');
     if (features.attachment) {
         args.push('--attachment', features.attachment.url);
         // `Source` is PDF's own word for "the file this document was made from".

@@ -96,6 +96,15 @@ The doing half. `main()` parses, resolves and validates, then hands a resolved `
 - **WeasyPrint refuses no variant.** It drops the attachment for PDF/A-1, keeps an entry with no contents for PDF/A-2, and embeds it in a PDF that then breaks its own label for the rest. `attachmentRefusal` decides instead, from a list of what is allowed.
 - **A failed load is exit code 0.** `failedAttachments` turns WeasyPrint's `ERROR:` line into a WARNING.
 
+## Fillable PDF (`pdf-forms.ts`)
+
+`PDF Forms: true` swaps `replaceTaskListInputs` for `applyPdfForms`, for the PDF only, and passes `--pdf-forms`.
+
+- **`--pdf-forms` makes a field of every control in the page**, under the document's own `name`, and of a submit button in a `<form action>` a live submit action. So `applyPdfForms` renames every control it did not make itself. CSS cannot do this: WeasyPrint decides by `appearance`, and a document's own `<style>` can set that back.
+- **Whether a form is possible is decided before the HTML is finished** (`executeExport`), because without one the document needs the static checkboxes.
+- **WeasyPrint refuses no variant.** `pdfFormsRefusal` does: it always sets `NeedAppearances`, which PDF/A forbids.
+- **The checkbox needs its small padding.** Poppler and the browsers draw the tick themselves, sized to the field; in a smaller field poppler draws none at all.
+
 ## PDF summary (`pdfinfo.ts`)
 
 `countPdfPages` reads the page-tree root's `/Count`, falls back to counting `/Type /Page` dictionaries, and returns **null** when neither is found. `summarizePdf` then omits the page count; it never prints a guessed one.
