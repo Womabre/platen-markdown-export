@@ -36,6 +36,7 @@ import { documentLabels }           from './labels';
 import { FRONT_BLOCKS_CSS, hasFrontBlocks } from './front-blocks';
 import { lintRenderedHtml, type LintRule } from './lint';
 import { REDLINE_CSS } from './redline';
+import { CODE_TITLE_CSS, hasCodeTitles } from './code-titles';
 import { buildRedline, hasRedline, redlineOutputPath, type Redline } from './redline-run';
 import { prepareReleaseTag, commitAndTag, type ReleaseTag } from './release-tag';
 import { startServer, exportPdf, colorEmojiRenderingSupported, allowedProtocolsSupported, weasyprintSupports } from './weasyprint';
@@ -286,6 +287,7 @@ export async function buildHtmlPipeline(
         hasFrontBlocks(htmlContent) ? `<style>${FRONT_BLOCKS_CSS}</style>` : '',
         fm.pdfForms ? `<style>${PDF_FORMS_CSS}</style>` : '',
         hasRedline(htmlContent) ? REDLINE_CSS : '',
+        hasCodeTitles(htmlContent) ? `<style>${CODE_TITLE_CSS}</style>` : '',
         buildPageRefCss(fm.lang),
         buildStyleOverrideCss(style),
     ].filter(Boolean).join('\n');
@@ -361,6 +363,7 @@ export async function buildHtmlExportPipeline(
         `<style>${TABLE_FIT_CSS}</style>`,
         hasFrontBlocks(htmlContent) ? `<style>${FRONT_BLOCKS_CSS}</style>` : '',
         hasRedline(htmlContent) ? REDLINE_CSS : '',
+        hasCodeTitles(htmlContent) ? `<style>${CODE_TITLE_CSS}</style>` : '',
         `<style>${HTML_BANNER_CSS}</style>`,
         wantsCopy ? buildCopyButtonCss(copyAccentColor(style)) : '',
         buildStyleOverrideCss(style),

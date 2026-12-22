@@ -45,6 +45,7 @@ import {
     registerRedlineMarks,
     applyVariables,
 } from './markdown-extras';
+import { registerCodeTitles } from './code-titles';
 
 // ── CJS/ESM dual-module compatibility ────────────────────────────────────────
 // Some packages (markdown-it-anchor, markdown-it-attrs, …) ship both CJS and
@@ -802,6 +803,7 @@ async function buildRenderingParser(trademarkSymbols: boolean): Promise<Markdown
     registerAdmonitionRenderers(md);
     registerLayoutContainers(md);
     registerRedlineMarks(md);
+    registerCodeTitles(md);
 
     for (const t of CONTAINER_TYPES) {
         md.use(container, t, containerConfig(t));
