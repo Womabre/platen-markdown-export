@@ -88,6 +88,17 @@ The doing half. `main()` parses, resolves and validates, then hands a resolved `
 - **`--inspect` resolves includes to count**, with progress lines off: stdout is the JSON.
 - **No width of its own on `.review-comment`.** Horizontal padding or borders there make WeasyPrint start about half of all long notes on a new line; the bar belongs to the label.
 
+## Audience blocks (`audience.ts`)
+
+`::: only` and `::: except` are resolved on the **Markdown text, before the includes**, so a block the audience may not see reads no file, takes no heading number and is not in the HTML. `convertMarkdownToHtml` filters the document, and `resolveIncludes` filters each Markdown file it splices in; `buildRedline` filters both sides before it compares them. A new pass that puts document text in the output (an attachment, a second format) has to run its text through `audienceFilter` as well.
+
+- **When in doubt, hidden, with a warning.** An unclosed block runs to the end of what it stands in, an invalid marker hides its block, and only a marker with the same number of colons closes one. markdown-it-container closes at the first `:::` that is long enough, which would leave the rest of an internal block in the output.
+- **The markers are found by a parse, not a line scan.** The marker parser carries every block plugin and no container, and makes each `:::` line a token, so list items, quotes, admonition bodies and fences are the parser's answer. The first version scanned lines for the closer and missed a container opened on a bullet line (`- :::: note`), whose closer then ended the block around it.
+- **The markers of a block that stays go too.** An included file is spliced in later, and a `:::` in it must not close a block of the document around it.
+- **A comment separates what would otherwise run together**, and is removed after the render. A blank line there would make a tight list loose.
+- **An excerpt is cut after the filter**, with the line numbers of the unfiltered file, so `#L5-L9` from inside an `only` block does not lose the marker above it.
+- The rendering parser registers the rule as well, for a marker that only appears when a variable is filled in.
+
 ## Lint (`lint.ts`)
 
 `--lint` stops after the Markdown render and before any diagram, image or output work, like `--inspect`. `lintRenderedHtml` reads the rendered HTML, so it sees what an export would see (includes resolved, captions applied). Each finding is a `WARNING: lint(<rule>): ...`, which is what makes `--strict` exit 6.

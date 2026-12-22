@@ -30,6 +30,8 @@ import { WorkbookError, readWorkbookTable } from './workbook';
 import { extractRegion } from './regions';
 import { APPROVALS_DIRECTIVE, APPROVALS_OPEN, APPROVALS_CLOSE, REGISTER_OPEN, REGISTER_CLOSE,
          approvalWarnings, buildApprovalsBlock, buildRegisterBlock, describeIncludedDocument } from './front-blocks';
+import { AudienceFilter, isShown, registerAudienceContainers, registerColonLines, stripAudienceSeparators,
+         type AudienceFilterOptions } from './audience';
 import {
     containerConfig,
     mkdocsAdmonitions,
@@ -324,16 +326,53 @@ let structureParser: MarkdownIt.MarkdownIt | null = null;
 
 function blockStructureParser(): MarkdownIt.MarkdownIt {
     if (structureParser) return structureParser;
-    const md = new MarkdownIt({ html: true })
+    const md = parserWithoutContainers();
+    registerAudienceContainers(md, { parse: markerTokens, shown: () => true });
+    registerLayoutContainers(md);
+    for (const t of CONTAINER_TYPES) md.use(container, t, containerConfig(t));
+    structureParser = md;
+    return md;
+}
+
+/** The block rules of `blockStructureParser` that are not `:::` containers. */
+function parserWithoutContainers(): MarkdownIt.MarkdownIt {
+    return new MarkdownIt({ html: true })
         .use(compat(katex), {})
         .use(compat(footnote))
         .use(compat(abbr))
         .use(compat(deflist))
         .use(mkdocsAdmonitions);
-    registerLayoutContainers(md);
-    for (const t of CONTAINER_TYPES) md.use(container, t, containerConfig(t));
-    structureParser = md;
-    return md;
+}
+
+let markerParser: MarkdownIt.MarkdownIt | null = null;
+
+/** The block tokens audience.ts finds its markers in: every `:::` line a block, no container known. */
+function markerTokens(body: string): ReturnType<MarkdownIt.MarkdownIt['parse']> {
+    if (!markerParser) registerColonLines(markerParser = parserWithoutContainers());
+    return blockTokens(body, markerParser);
+}
+
+/**
+ * The filter that takes an audience's hidden blocks out of a Markdown text
+ * (audience.ts), reading it with this module's block plugins.
+ */
+export function audienceFilter(
+    audience: string | null,
+    options: Omit<AudienceFilterOptions, 'parse'> = {},
+): AudienceFilter {
+    return new AudienceFilter(audience, { ...options, parse: markerTokens });
+}
+
+/**
+ * The block tokens of `body`. Only the block rules run, so no inline rule,
+ * highlighter or renderer is involved. The line numbers must be those of
+ * `split('\n')`, so a CRLF loses its `\r` and a lone `\r`, which markdown-it
+ * would turn into a line break, becomes a space.
+ */
+function blockTokens(body: string, md: MarkdownIt.MarkdownIt): ReturnType<MarkdownIt.MarkdownIt['parse']> {
+    const tokens: ReturnType<MarkdownIt.MarkdownIt['parse']> = [];
+    md.block.parse(body.replace(/\r\n/g, '\n').replace(/\r/g, ' '), md, {}, tokens);
+    return tokens;
 }
 
 /**
@@ -353,19 +392,15 @@ export async function parserBlockRules(): Promise<{ rendering: string[]; structu
  * Which lines of `body` belong to a fenced code block, as the block parser sees
  * it: the opening line, the code, and the closing line when there is one.
  *
- * Only the block rules run, so no inline rule, highlighter or renderer is
- * involved. The line numbers must be those of `split('\n')`, so a CRLF loses
- * its `\r` and a lone `\r`, which markdown-it would turn into a line break,
- * becomes a space. That keeps the count right and nothing more: a file that
- * ends its lines with a lone `\r` is one line to `outsideFences`, and no fence
- * in it is found.
+ * A file that ends its lines with a lone `\r` is one line to `outsideFences`,
+ * and no fence in it is found (see `blockTokens`).
  */
 function fenceLines(body: string, lineCount: number): boolean[] {
     const inFence = new Array<boolean>(lineCount).fill(false);
     // No fence without three of one marker: most included fragments stop here.
     if (!/`{3}|~{3}/.test(body)) return inFence;
 
-    for (const token of blockTokens(body)) {
+    for (const token of blockTokens(body, blockStructureParser())) {
         if (token.type !== 'fence' || !token.map) continue;
         for (let i = token.map[0]; i < token.map[1] && i < lineCount; i++) inFence[i] = true;
     }
@@ -381,18 +416,10 @@ const INCLUDE_RE = new RegExp(
     + String.raw`([^)#"']+?\.xls[bmx]?)(?:#([^\r\n]*?))?`
     + String.raw`|([^)#"']+?)(?:(#L\d+(?:-L?\d+)?)|#region=([^\r\n]*?))?`
     + String.raw`)(?:[ \t]+["']([^"']*)["'])?\)[ \t]*$`, 'gim');
-/** The block tokens of `body`, with the line numbers of `split('\n')` (see `fenceLines`). */
-function blockTokens(body: string): ReturnType<MarkdownIt.MarkdownIt['parse']> {
-    const md = blockStructureParser();
-    const tokens: ReturnType<MarkdownIt.MarkdownIt['parse']> = [];
-    md.block.parse(body.replace(/\r\n/g, '\n').replace(/\r/g, ' '), md, {}, tokens);
-    return tokens;
-}
-
 /** `lowerReviewMarks` with this module's parser. What `outsideFences` leaves alone holds no marks either. */
 function lowerMarks(body: string, tally: ReviewTally): string {
     return lowerReviewMarks(body, tally, text => ({
-        tokens: blockTokens(text),
+        tokens: blockTokens(text, blockStructureParser()),
         fenced: outsideFences(text, plain => plain.replace(/[^\n]/g, '')).split('\n').map(line => line !== ''),
     }));
 }
@@ -401,9 +428,12 @@ function lowerMarks(body: string, tally: ReviewTally): string {
  * How many review marks an export of this document would find, the documents
  * it includes counted in. Reads them; renders nothing.
  */
-export function countReviewMarks(mdFile: string, source: string): number {
+export function countReviewMarks(mdFile: string, source: string, audience: string | null = null): number {
     const review: ReviewTally = { marks: 0 };
-    resolveIncludes(lowerMarks(frontMatter(source).body, review), path.dirname(mdFile), new Set(), 0, undefined, undefined, review);
+    // As an export sees it: a mark in a block this audience may not see is not counted.
+    const filter = audienceFilter(audience, { silent: true });
+    const body = filter.apply(frontMatter(source).body, path.basename(mdFile));
+    resolveIncludes(lowerMarks(body, review), path.dirname(mdFile), new Set(), 0, undefined, undefined, review, filter);
     return review.marks;
 }
 
@@ -446,6 +476,9 @@ export function countReviewMarks(mdFile: string, source: string): number {
  * @param review Optional count of review marks. Given one, the marks of every
  *             included Markdown file are lowered as it is read, before anything
  *             else looks at its text; `body` itself is the caller's to lower.
+ * @param audience Takes the blocks the export's audience may not see out of
+ *             each included Markdown file, before anything else reads it. The
+ *             caller has already done so for `body`.
  */
 export function resolveIncludes(
     body: string,
@@ -455,6 +488,7 @@ export function resolveIncludes(
     deps?: Set<string>,
     documents?: IncludedDocument[],
     review?: ReviewTally,
+    audience?: AudienceFilter,
 ): string {
     if (depth >= MAX_INCLUDE_DEPTH) {
         log(`WARNING: Include nesting deeper than ${MAX_INCLUDE_DEPTH} levels — not expanding further`);
@@ -509,8 +543,18 @@ export function resolveIncludes(
             }
             const raw = fs.readFileSync(absPath, 'utf8');
             const { body: includedBody, attributes } = frontMatter(raw);
-            const excerpt = takeExcerpt(includedBody, absPath, range, region);
-            if (excerpt === null) return _match;
+            const label = path.basename(absPath);
+            let excerpt: string | null = null;
+            if (region !== undefined) {
+                excerpt = takeExcerpt(includedBody, absPath, null, region);
+                if (excerpt === null) return _match;
+                // A region inside a block this audience may not see is not there
+                // for it: nothing is included, and nothing is said about it.
+                const visible = audience?.apply(includedBody, label) ?? includedBody;
+                if (visible !== includedBody) excerpt = regionAsShown(visible, region) ?? '';
+            } else if (range) {
+                excerpt = audience?.apply(includedBody, label, range) ?? sliceLines(includedBody, range);
+            }
             log(`Including: ${absPath}${excerptLabel(range, region)}`);
             const revision = resolveRevision(attributes);
             const childDir = path.dirname(absPath);
@@ -520,16 +564,18 @@ export function resolveIncludes(
             // A line range or a region of a markdown file is an excerpt, not a
             // whole document: no TOC stripping, no revision heading, no page break —
             // it is meant to drop into the surrounding prose.
-            if (range || region !== undefined) {
+            if (excerpt !== null) {
                 return rewriteRelativeImagePaths(
                     resolveIncludes(review ? lowerMarks(excerpt, review) : excerpt,
-                        childDir, childVisited, depth + 1, deps, undefined, review), childDir);
+                        childDir, childVisited, depth + 1, deps, undefined, review, audience), childDir);
             }
 
-            const lowered = review ? lowerMarks(includedBody, review) : includedBody;
+            // The audience first: a mark in a block it may not see is not counted.
+            const visibleBody = audience?.apply(includedBody, label) ?? includedBody;
+            const lowered = review ? lowerMarks(visibleBody, review) : visibleBody;
             documents?.push(describeIncludedDocument(absPath, attributes, stripReviewMarks(lowered)));
 
-            let resolved = resolveIncludes(stripMarkdownToc(lowered), childDir, childVisited, depth + 1, deps, undefined, review);
+            let resolved = resolveIncludes(stripMarkdownToc(lowered), childDir, childVisited, depth + 1, deps, undefined, review, audience);
             if (revision) {
                 log(`  Appending Rev. ${revision} to first heading of included file`);
                 resolved = appendRevisionToFirstHeading(resolved, revision);
@@ -561,6 +607,12 @@ export function sliceLines(text: string, range: LineRange): string {
 function excerptLabel(range: LineRange | null, region: string | undefined): string {
     if (region !== undefined) return ` (region ${region.trim()})`;
     return range ? ` (lines ${range.from}–${range.to})` : '';
+}
+
+/** A region of a Markdown text that has been through the audience filter; null when it is no longer in it. */
+function regionAsShown(text: string, region: string): string | null {
+    const result = extractRegion(text, region, { markdown: true, fenced: fenceLines(text, text.split('\n').length) });
+    return 'problem' in result ? null : result.text;
 }
 
 /**
@@ -760,8 +812,9 @@ export function cleanTocAttrs(body: string): string {
  * @param trademarkSymbols The `Trademark Symbols` key: off keeps `(c)`, `(tm)`
  *                         and `(r)` as typed.
  * @param lang             The document's `Lang`, for the label of a review comment.
+ * @param audience         Who the export is for (audience.ts).
  */
-async function buildRenderingParser(trademarkSymbols: boolean, lang = 'en'): Promise<MarkdownIt.MarkdownIt> {
+async function buildRenderingParser(trademarkSymbols: boolean, lang = 'en', audience: string | null = null): Promise<MarkdownIt.MarkdownIt> {
     // These two ship ESM-only (no CJS build) in their current majors. A plain
     // `import` would down-level to `require()` under our CommonJS output and
     // throw ERR_REQUIRE_ESM on Node < 22; a real dynamic `import()` — which
@@ -840,6 +893,7 @@ async function buildRenderingParser(trademarkSymbols: boolean, lang = 'en'): Pro
     }
 
     registerAdmonitionRenderers(md);
+    registerAudienceContainers(md, { parse: markerTokens, shown: marker => isShown(marker, audience) });
     registerLayoutContainers(md);
     registerRedlineMarks(md);
     registerCodeTitles(md);
@@ -887,16 +941,20 @@ export async function convertMarkdownToHtml(
 
     // Review marks come before everything that reads the text: what a reviewer
     // struck or remarked must not be included, substituted or defined.
+    // The audience before that, so a mark in a block it may not see is not counted,
+    // and before the includes, so a hidden block's own are never read.
+    const audience = audienceFilter(fm.audience);
     const review: ReviewTally = { marks: 0 };
-    const reviewed = lowerMarks(rawBody, review);
+    const reviewed = lowerMarks(audience.apply(rawBody, path.basename(mdFile)), review);
 
     // Includes are resolved first so variable substitution reaches included
     // files too.
     const documents: IncludedDocument[] = [];
     const resolve = (text: string): string =>
-        resolveIncludes(text, path.dirname(mdFile), new Set(), 0, deps, documents, review);
+        resolveIncludes(text, path.dirname(mdFile), new Set(), 0, deps, documents, review, audience);
     const lines = options.sourceLines ? new SourceLines(raw) : null;
     let body = lines ? lines.expandIncludes(reviewed, outsideFences, resolve) : resolve(reviewed);
+    audience.report();
     for (const warning of reviewMarkWarnings(review.marks, fm.status)) log(warning);
     if (Object.keys(fm.variables).length) body = applyVariables(body, fm.variables);
 
@@ -923,13 +981,14 @@ export async function convertMarkdownToHtml(
         else log('WARNING: Document Register has nothing to list: no document is included whole');
     }
 
-    const md = await buildRenderingParser(fm.trademarkSymbols, lang);
+    const md = await buildRenderingParser(fm.trademarkSymbols, lang, fm.audience);
 
     // In front of the content, where they stay in a document with no table of
     // contents; with one, `placeFrontBlocks` moves each to its side of it.
     const markdown = cleanTocAttrs(body);
     lines?.annotate(md, markdown);
-    const content: string = [...frontBlocks, hideFrontmatterTable(restoreReviewMarks(md.render(markdown)))].join('\n');
+    const content: string = [...frontBlocks, hideFrontmatterTable(
+        stripAudienceSeparators(restoreReviewMarks(md.render(markdown))))].join('\n');
     const glossaryHtml    = buildGlossary(body, lang);
     const katexStyleBlock = documentUsesKatex(content) ? buildKatexStyleBlock() : '';
 

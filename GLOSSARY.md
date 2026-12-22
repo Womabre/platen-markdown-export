@@ -61,6 +61,14 @@ The coloured line in the margin beside a block that was added, removed or change
 The table in a binder that lists each document it includes whole, with that document's own title, revision, status and date.
 _Avoid_: document list, index (the caption indexes are the lists of tables and figures)
 
+**Audience**:
+The readers one export is for, by name. It decides which audience blocks are in that export. The document's own audience is the one its frontmatter names.
+_Avoid_: target group, reader, variant
+
+**Audience block**:
+A part of the document marked with who it is for (`only`) or who it is not for (`except`). An export leaves it out, without a trace, for the readers it is not for.
+_Avoid_: conditional block, hidden block
+
 ### What an export shows
 
 **Cover**:

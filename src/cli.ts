@@ -14,6 +14,7 @@ import { PDF_VARIANTS, INFOGRAPHIC_ICON_PROVIDERS, type InfographicIconProvider 
 import { LINT_RULES, parseLintSkip, type LintRule } from './lint';
 import { scaffoldTheme } from './theme-scaffold';
 import { assertBatchable, isBatch, splitInputs, type Batch } from './batch';
+import { notAnAudience, parseAudience } from './audience';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { version } = require('../package.json') as { version: string };
@@ -118,6 +119,13 @@ Options:
                            a bar in the margin. Written beside the normal
                            output as <name>_Rev<r>_redline.<ext>; the source
                            document is never modified
+      --audience <name>    Export for one audience: a "::: only a, b" block is in
+                           the output when <name> is one of its names, and a
+                           "::: except a" block unless it is. Overrides the
+                           Audience frontmatter field; "all" exports every
+                           block. With no audience chosen the "only" blocks are
+                           left out and the run warns. An audience other than
+                           the document's own is added to the output name
       --clear-cache        Delete the on-disk cache of immutable remote assets
                            (icon-font CSS, Twemoji) and exit. Everything in it is
                            re-fetched on the next export
@@ -204,7 +212,7 @@ Exit codes:
 const VALUE_FLAGS = ['-i', '--input', '-s', '--stylesheet', '-o', '--output', '--theme', '--mode', '--dpi',
                      '--pdf-variant', '--infographic-icons', '--theme-path', '--release-note', '--answers',
                      '--template', '--template-path', '--lint-skip', '--diff', '--init-theme',
-                     '--preview-kit', '--preview-format'];
+                     '--preview-kit', '--preview-format', '--audience'];
 
 interface ArgToken {
     /** The option itself, with any `=value` split off. */
@@ -507,6 +515,7 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
     let releaseNote: string | null = null;
     let lintSkipRaw: string | null = null;
     let diff:        string | null = null;
+    let audienceRaw: string | null = null;
     let lint                      = false;
     const themePaths: string[] = [];
     let quiet                     = false;
@@ -562,6 +571,7 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
             case '--release-note':          releaseNote = required(flag, value); break;
             case '--lint-skip':             lintSkipRaw = required(flag, value); break;
             case '--diff':                  diff        = required(flag, value); break;
+            case '--audience':              audienceRaw = required(flag, value); break;
             case '--lint':                  lint        = bare(flag, value); break;
 
             case '-q': case '--quiet':      quiet          = bare(flag, value); break;
@@ -623,7 +633,7 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
                  clearCache: clearCacheFlag, strict: false, inspect: false,
                  previewCover: false, remoteImages: true,
                  releaseNote: null, themePaths, pdfVariant: null, infographicIcons: null,
-                 lint: false, lintSkip: [], diff: null };
+                 lint: false, lintSkip: [], diff: null, audience: null };
     }
 
     // Positional fallback: [stylesheet] <input>...
@@ -696,13 +706,18 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
             throw new ExitError(`Error: --diff cannot be combined with ${clash.join(', ')}\n`, 2);
     }
 
+    const audience = audienceRaw === null ? null : parseAudience(audienceRaw);
+    if (audienceRaw !== null && audience === null)
+        throw new ExitError(`Error: --audience ${notAnAudience(audienceRaw)}\n`, 2);
+
     if (noRemoteImages && !previewCover)
         throw new ExitError('Error: --no-remote-images only means something with --preview-cover\n', 2);
     // A read-only question, like --inspect: anything that would write, render
     // or keep running is a contradiction rather than something to ignore.
     if (previewCover) {
         const clash = [inspect && '--inspect', watch && '--watch', release && '--release',
-                       open && '--open', output !== null && '--output', mode !== null && '--mode']
+                       open && '--open', output !== null && '--output', mode !== null && '--mode',
+                       audience !== null && '--audience']
             .filter((f): f is string => Boolean(f));
         if (clash.length)
             throw new ExitError(`Error: --preview-cover cannot be combined with ${clash.join(', ')}\n`, 2);
@@ -735,5 +750,5 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
              releaseNote, themePaths,
              pdfVariant: pdfVariantRaw,
              infographicIcons: infographicIconsRaw as InfographicIconProvider | null,
-             lint, lintSkip, diff };
+             lint, lintSkip, diff, audience };
 }

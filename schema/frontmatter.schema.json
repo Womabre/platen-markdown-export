@@ -424,6 +424,13 @@
       "description": "Emits a register after the table of contents: one row per document included whole, with its title, revision, status and date.",
       "type": "boolean"
     },
+    "Audience": {
+      "description": "Who the document is for by default: decides which \"::: only\" and \"::: except\" blocks are exported. One name, or \"all\" for every block. --audience wins.",
+      "type": [
+        "string",
+        "number"
+      ]
+    },
     "Variables File": {
       "description": "A JSON or YAML file of {{Name}} values, relative to the document. The document's own Variables win.",
       "type": "string"

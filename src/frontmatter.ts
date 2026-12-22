@@ -5,6 +5,7 @@ import { log } from './logger';
 import { readVariablesFile } from './data-includes';
 import { PDF_VARIANTS } from './config';
 import { unknownKeyWarnings } from './frontmatter-keys';
+import { notAnAudience, parseAudience } from './audience';
 import type {
     FrontmatterAnswers,
     FrontmatterData,
@@ -312,6 +313,14 @@ function loadVariablesFile(raw: unknown, baseDir: string): { values: Record<stri
     }
 }
 
+/** `Audience`. A value that is no audience name warns and chooses none, which leaves the `only` blocks out. */
+function readAudience(raw: unknown): string | null {
+    if (raw == null || raw === '') return null;
+    const audience = parseAudience(`${raw}`);
+    if (audience === null) log(`WARNING: Audience ${notAnAudience(`${raw}`)}; ignoring`);
+    return audience;
+}
+
 /** Deepest heading level shown in the TOC. Out-of-range values warn and disable the limit. */
 function parseTocDepth(raw: unknown): number | null {
     if (raw == null || raw === '') return null;
@@ -564,7 +573,7 @@ export function extractFrontmatter(
         numberedHeadings: false, runningHeader: false,
         listOfTables: false, listOfFigures: false,
         watermark: null, codeLineNumbers: false, copyButtons: true, trademarkSymbols: false, classification: null,
-        variables: {}, variablesFile: null, approvals: [], documentRegister: false, attachSource: false, pdfForms: false, tocDepth: null, pdfVariant: null, pageSize: null, margins: null,
+        variables: {}, variablesFile: null, approvals: [], documentRegister: false, audience: null, documentAudience: null, attachSource: false, pdfForms: false, tocDepth: null, pdfVariant: null, pageSize: null, margins: null,
         orientation: 'portrait',
         coverPage: true, footerLogo: null, coverSlogan: null,
         coverAddress: null, coverFooterLogo: null, coverTitleColor: null,
@@ -612,6 +621,8 @@ export function extractFrontmatter(
     const status   = atInfo('Status')   ?? at('Status');
 
     const fileVariables = loadVariablesFile(at('Variables File'), path.dirname(markdownFile));
+
+    const documentAudience = readAudience(at('Audience'));
 
     // Theme selects the brand package (a simple name); resolved in index.ts.
     const themeRaw = at('Theme');
@@ -694,6 +705,8 @@ export function extractFrontmatter(
         documentRegister: parseBool(at('Document Register')),
         attachSource:     parseSwitch('Attach Source', at('Attach Source')),
         pdfForms:         parseSwitch('PDF Forms', at('PDF Forms')),
+        audience:         documentAudience,
+        documentAudience,
         tocDepth:         parseTocDepth(at('TOC Depth')),
         pdfVariant:       parsePdfVariant(at('PDF Variant')),
         pageSize:         parsePageSize(at('Page Size')),

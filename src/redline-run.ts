@@ -3,6 +3,7 @@ import * as path from 'path';
 import { documentLabels } from './labels';
 import { buildRedlineLegend, redlineBody, type RedlineStats } from './redline';
 import { readOldRevision, type OldRevisionDeps } from './redline-source';
+import { audienceFilter } from './markdown';
 
 // ── `--diff`: from two versions of a document to the text an export renders ───
 //
@@ -35,6 +36,10 @@ function headOf(source: string, body: string): string {
  * comparison runs before includes are resolved, so it shows what changed in
  * this document, not in a file it includes.
  *
+ * Both sides are filtered for `audience` before they are compared: deleted
+ * content is shown as text, so an internal block that is gone from the document
+ * would otherwise be readable in the redline a customer gets.
+ *
  * @throws ExitError from `readOldRevision` when the spec cannot be read.
  */
 export function buildRedline(
@@ -43,10 +48,14 @@ export function buildRedline(
     documentPath: string,
     lang: string,
     deps?: OldRevisionDeps,
+    audience: string | null = null,
 ): Redline {
     const old = readOldRevision(spec, documentPath, deps);
     const now = frontMatter(current);
-    const { body, stats } = redlineBody(frontMatter(old.text).body, now.body);
+    const filter = audienceFilter(audience, { separator: '' });
+    const before = audienceFilter(audience, { separator: '', silent: true }).apply(frontMatter(old.text).body, old.label);
+    const { body, stats } = redlineBody(before, filter.apply(now.body, path.basename(documentPath)));
+    filter.report();
 
     const l = documentLabels(lang);
     const legend = buildRedlineLegend(stats, old.label, {

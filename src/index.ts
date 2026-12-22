@@ -52,6 +52,7 @@ import { attachSourceProblem, sourceAttachment, type PdfAttachment } from './pdf
 import { startWatch }             from './watch';
 import { spawn } from 'child_process';
 import { nonNodeChildEnv } from './childenv';
+import { sameAudience }             from './audience';
 import { validate }                 from './validate';
 import { writeFileAtomic }          from './fsutil';
 import { summarizePdf }             from './pdfinfo';
@@ -534,6 +535,7 @@ function logStartupSummary(o: {
     log(`Header     : ${fm.header ?? 'default'}`);
     log(`Footer     : ${fm.footer ?? 'default'}`);
     log(`Lang       : ${fm.lang}`);
+    if (fm.audience !== null) log(`Audience   : ${fm.audience}`);
     log(`Theme      : ${o.themeName}`);
     log(`Style      : ${fm.style !== null ? JSON.stringify(fm.style) : 'none'}`);
     if (o.dpi !== null) log(`DPI        : ${o.dpi}`);
@@ -661,7 +663,7 @@ async function reportLint(o: {
  */
 export async function main(opts: { inWatch?: boolean; argv?: string[]; now?: Date } = {}): Promise<ExportResult> {
     const now = opts.now ?? new Date();
-    const { inputFile, batch, stylesheetPath: cliStylesheet, theme: cliTheme, mode: cliMode, output: cliOutput, dpi: cliDpi, pdfVariant: cliPdfVariant, infographicIcons: cliInfographicIcons, quiet, open, noBump, release, tag, noRevisionBump, setup, checkSetup, json, watch, dryRun, clearCache: clearCacheFlag, strict, inspect, previewCover, remoteImages, releaseNote, themePaths, lint, lintSkip, diff } = parseArgs(opts.argv);
+    const { inputFile, batch, stylesheetPath: cliStylesheet, theme: cliTheme, mode: cliMode, output: cliOutput, dpi: cliDpi, pdfVariant: cliPdfVariant, infographicIcons: cliInfographicIcons, quiet, open, noBump, release, tag, noRevisionBump, setup, checkSetup, json, watch, dryRun, clearCache: clearCacheFlag, strict, inspect, previewCover, remoteImages, releaseNote, themePaths, lint, lintSkip, diff, audience: cliAudience } = parseArgs(opts.argv);
     // `--lint --json` is read by a program: stdout carries the document and nothing else.
     setQuiet(quiet || (lint && json));
     // Per run, so a --watch loop judges each export on its own rather than
@@ -754,7 +756,8 @@ export async function main(opts: { inWatch?: boolean; argv?: string[]; now?: Dat
     // `frontmatterDefaults` from the config files beside and above the document
     // fill in what it does not set itself — see projectconfig.ts.
     const defaults = discoveredFrontmatterDefaults(path.dirname(path.resolve(markdownFile ?? inputFile)));
-    const fm = extractFrontmatter(markdownFile, source?.content, defaults.values);
+    const documentFm = extractFrontmatter(markdownFile, source?.content, defaults.values);
+    const fm: FrontmatterData = { ...documentFm, audience: cliAudience ?? documentFm.audience };
     logDefaultsUsed(defaults, markdownFile, source?.content);
     // Only what `main()` itself still reads: `logStartupSummary` takes the whole
     // frontmatter, so the fields that existed purely to be printed went with it.
@@ -769,10 +772,13 @@ export async function main(opts: { inWatch?: boolean; argv?: string[]; now?: Dat
         // Counting review marks reads the included documents, and their progress
         // lines must not end up in the JSON on stdout.
         setQuiet(true);
-        const reviewMarks = markdownFile && source ? countReviewMarks(markdownFile, source.content) : 0;
+        const reviewMarks = markdownFile && source ? countReviewMarks(markdownFile, source.content, fm.audience) : 0;
         logResult(JSON.stringify(describeDocument(fm, markdownFile, now, reviewMarks), null, 2));
         return NOTHING_EXPORTED;
     }
+
+    if (!isMarkdownInput && fm.audience)
+        log('WARNING: An HTML input is exported as it stands: an audience only decides about blocks in Markdown');
 
     // `--lint` is the same kind of question and stops in the same place, for
     // the same reason: it needs the document's text and nothing a theme decides.
@@ -814,6 +820,7 @@ export async function main(opts: { inWatch?: boolean; argv?: string[]; now?: Dat
     // so it lives in plan.ts where it can be tested on its own.
     const ordinaryPlan = resolveExportPlan({
         inputFile, htmlFile, revision,
+        audienceMark: sameAudience(fm.audience, fm.documentAudience) ? null : fm.audience,
         cliTheme, fmTheme: theme,
         cliStylesheet, themeStylesheetFile: activeTheme.stylesheetFile,
         cliMode, fmMode: fm.mode,
@@ -864,7 +871,7 @@ export async function main(opts: { inWatch?: boolean; argv?: string[]; now?: Dat
     if (diff !== null) {
         if (!markdownFile || !source)
             throw new ExitError('Error: --diff needs a Markdown document to compare\n', 2);
-        redline = buildRedline(source.content, diff, markdownFile, fm.lang);
+        redline = buildRedline(source.content, diff, markdownFile, fm.lang, undefined, fm.audience);
         const { added, removed, changed } = redline.stats;
         log(`Redline    : ${added} added, ${removed} removed, ${changed} changed, against ${redline.comparedWith}`);
         if (added + removed + changed === 0)
@@ -1180,6 +1187,7 @@ export function describeDocument(fm: FrontmatterData, file: string | null, now: 
         mode:     fm.mode,
         theme:    fm.theme,
         style:    fm.style,
+        audience: fm.audience,
         revisionsVisible: fm.revisionsVisible,
         revisions: fm.revisions,
         approvals: fm.approvals,

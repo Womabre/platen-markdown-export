@@ -23,6 +23,8 @@ export interface ExportPlanInput {
     htmlFile: string;
     /** `Revision` from frontmatter; becomes the `_RevN` output suffix. */
     revision: string | null;
+    /** An audience other than the document's own: becomes the `_<audience>` output suffix. */
+    audienceMark?: string | null;
     cliTheme: string | null;
     fmTheme: string | null;
     cliStylesheet: string | null;
@@ -107,9 +109,9 @@ export function resolveStylesheet(
  */
 export function outputPathFor(
     mode: string,
-    opts: Pick<ExportPlanInput, 'inputFile' | 'htmlFile' | 'revision' | 'cliOutput'>,
+    opts: Pick<ExportPlanInput, 'inputFile' | 'htmlFile' | 'revision' | 'audienceMark' | 'cliOutput'>,
 ): string {
-    const { inputFile, htmlFile, revision, cliOutput } = opts;
+    const { inputFile, htmlFile, revision, audienceMark, cliOutput } = opts;
 
     const out = (() => {
         if (cliOutput) return cliOutput;
@@ -119,7 +121,7 @@ export function outputPathFor(
         const base = path.basename(htmlFile).replace(/_v[\d.]+\.html$/, '.html').replace(/\.html$/, '');
         const dir  = path.dirname(htmlFile);
         const ext  = mode === 'html' ? 'html' : 'pdf';
-        return path.join(dir, `${base}${revision ? `_Rev${revision}` : ''}.${ext}`);
+        return path.join(dir, `${base}${revision ? `_Rev${revision}` : ''}${audienceMark ? `_${audienceMark}` : ''}.${ext}`);
     })();
 
     if (path.resolve(out) === path.resolve(inputFile))

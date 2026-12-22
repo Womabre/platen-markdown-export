@@ -293,6 +293,14 @@ export interface FrontmatterData {
     attachSource: boolean;
     /** Make checkboxes and open sign-off cells fillable in the PDF — see pdf-forms.ts. */
     pdfForms: boolean;
+    /**
+     * The audience this export is for: `--audience`, else `documentAudience`.
+     * It decides which `::: only` / `::: except` blocks are in the output; null
+     * when nobody chose one (audience.ts).
+     */
+    audience: string | null;
+    /** The document's own `Audience`, a config default included. The one an export's file name does not mark. */
+    documentAudience: string | null;
     /** Deepest heading level (1–6) listed in the TOC; null = every level. */
     tocDepth: number | null;
     /** `PDF Variant` — a conformance level, validated against WeasyPrint's own enum. */
@@ -411,6 +419,8 @@ export interface ParsedArgs {
      * document. The source document is opened read-only for the run.
      */
     diff: string | null;
+    /** `--audience`: who this export is for. Wins over the `Audience` key. Null when not given. */
+    audience: string | null;
     /**
      * `--strict`: exit 6 if the run raised any warning.
      *
