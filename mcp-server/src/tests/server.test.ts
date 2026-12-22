@@ -1,5 +1,6 @@
 import { strict as assert } from 'assert';
 import { after, before, describe, it } from 'node:test';
+import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -57,8 +58,9 @@ describe('platen MCP server', () => {
     it('lists every tool', async () => {
         const { tools } = await client.listTools();
         assert.deepEqual(tools.map(t => t.name).sort(), [
-            'check_setup', 'create_document', 'export_document', 'inspect_document',
-            'list_styles', 'list_templates', 'list_themes', 'validate_document',
+            'check_setup', 'create_document', 'export_document', 'inspect_document', 'lint_document',
+            'list_styles', 'list_templates', 'list_themes', 'redline_document', 'scaffold_theme',
+            'validate_document',
         ]);
     });
 
@@ -201,6 +203,168 @@ describe('platen MCP server', () => {
         const res = await client.readResource({ uri: 'platen://frontmatter-schema' });
         const schema = JSON.parse((res.contents[0] as { text: string }).text);
         assert.ok(schema.properties && 'Title' in schema.properties);
+    });
+});
+
+// ── lint_document, redline_document, scaffold_theme ──────────────────────────
+
+describe('platen MCP server: lint, redline and scaffold', () => {
+    let dir: string;
+    let client: Client;
+    /** Every argument list the server handed the CLI. */
+    const spawned: string[][] = [];
+
+    type Structured = ToolResult & { structuredContent?: Record<string, unknown> };
+    async function call(name: string, args: Record<string, unknown>): Promise<Structured> {
+        return await client.callTool({ name, arguments: args }) as Structured;
+    }
+    /** A successful call: the typed result, which the text repeats. */
+    async function result<T>(name: string, args: Record<string, unknown>): Promise<T> {
+        const r = await call(name, args);
+        assert.ok(!r.isError, r.content.map(c => c.text).join('\n'));
+        assert.deepEqual(JSON.parse(r.content[0].text), r.structuredContent);
+        return r.structuredContent as T;
+    }
+    const read = (name: string): string => fs.readFileSync(path.join(dir, name), 'utf8');
+
+    before(async () => {
+        dir = fs.mkdtempSync(path.join(os.tmpdir(), 'platen-mcp-parity-'));
+        const head = '---\nTitle: Parity\nTheme: default\nMode: html\n---\n\n';
+        fs.writeFileSync(path.join(dir, 'bad.md'), `${head}## One\n\n#### Four\n\n![](a.png)\n`);
+        fs.writeFileSync(path.join(dir, 'old.md'), `${head}# Hello\n\nThe old sentence.\n`);
+        fs.writeFileSync(path.join(dir, 'new.md'), `${head}# Hello\n\nThe new sentence.\n`);
+        const runner = createCliRunner(CLI);
+        const server = createServer({
+            run: (args, opts) => { spawned.push(args); return runner(args, opts); },
+            writeFile: writeFileAtomic,
+            baseDir: dir,
+        });
+        const [a, b] = InMemoryTransport.createLinkedPair();
+        client = new Client({ name: 'test', version: '0.0.0' });
+        await Promise.all([server.connect(a), client.connect(b)]);
+        // The client validates a typed result against the schema it was told about.
+        await client.listTools();
+    });
+    after(async () => {
+        await client.close();
+        fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    it('declares a result type for each of the three', async () => {
+        const { tools } = await client.listTools();
+        for (const name of ['lint_document', 'redline_document', 'scaffold_theme']) {
+            const tool = tools.find(t => t.name === name);
+            assert.ok(tool?.outputSchema?.properties, `${name} has no outputSchema`);
+            assert.ok((tool.description ?? '').length > 100, `${name} needs a description an agent can act on`);
+        }
+    });
+
+    it('lints a document and returns each finding with its rule and line', async () => {
+        const before = read('bad.md');
+        const res = await result<{ file: string; findings: { rule: string; line: number }[] }>(
+            'lint_document', { path: 'bad.md' });
+        assert.equal(res.file, path.join(dir, 'bad.md'));
+        assert.deepEqual(res.findings.map(f => [f.rule, f.line]), [['heading-skip', 9], ['missing-alt', 11]]);
+        assert.equal(read('bad.md'), before);
+        assert.ok(spawned.at(-1)!.includes('--lint'));
+    });
+
+    it('leaves out the rules in skip, and passes the CLI\'s refusal of an unknown one on', async () => {
+        const res = await result<{ findings: { rule: string }[] }>(
+            'lint_document', { path: 'bad.md', skip: ['missing-alt'] });
+        assert.deepEqual(res.findings.map(f => f.rule), ['heading-skip']);
+        const bad = await call('lint_document', { path: 'bad.md', skip: ['no-such-rule'] });
+        assert.equal(bad.isError, true);
+        assert.match(bad.content[0].text, /Unknown lint rule "no-such-rule"/);
+    });
+
+    it('exports a redline against an older file, with the counts, and writes nothing to the sources', async () => {
+        const before = [read('old.md'), read('new.md')];
+        const res = await result<{
+            exported: boolean; outputs: { path: string; written: boolean }[];
+            comparedWith: string; changes: { added: number; removed: number; changed: number };
+        }>('redline_document', { path: 'new.md', ref: 'old.md' });
+        assert.equal(res.exported, true);
+        assert.deepEqual(res.outputs.map(o => [o.path, o.written]), [[path.join(dir, 'new_redline.html'), true]]);
+        assert.equal(res.comparedWith, 'old.md');
+        assert.ok(res.changes.changed + res.changes.added + res.changes.removed >= 1, JSON.stringify(res.changes));
+        assert.match(fs.readFileSync(res.outputs[0].path, 'utf8'), /redline-legend/);
+        assert.deepEqual([read('old.md'), read('new.md')], before);
+        assert.ok(spawned.at(-1)!.some(a => a === `--diff=${path.join(dir, 'old.md')}`), spawned.at(-1)!.join(' '));
+    });
+
+    it('takes a git ref, and reports one that does not exist', async () => {
+        const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, stdio: 'ignore' });
+        git('init', '-q');
+        git('add', 'new.md');
+        git('-c', 'user.email=t@example.com', '-c', 'user.name=T', 'commit', '-qm', 'one', '--no-gpg-sign');
+        fs.appendFileSync(path.join(dir, 'new.md'), '\nAn added paragraph.\n');
+        const res = await result<{ comparedWith: string; changes: { added: number } }>(
+            'redline_document', { path: 'new.md', ref: 'HEAD', output: 'against-head.html', mode: ['html'] });
+        assert.equal(res.comparedWith, 'HEAD');
+        assert.equal(res.changes.added, 1);
+        assert.ok(fs.existsSync(path.join(dir, 'against-head.html')));
+
+        const unknown = await call('redline_document', { path: 'new.md', ref: 'no-such-ref' });
+        assert.equal(unknown.isError, true);
+        assert.match(unknown.content[0].text, /unknown git ref/);
+    });
+
+    it('gives an explicit redline output the checks an export gives it', async () => {
+        fs.writeFileSync(path.join(dir, 'taken.html'), 'keep me');
+        const r = await call('redline_document', { path: 'new.md', ref: 'old.md', mode: ['html'], output: 'taken.html' });
+        assert.equal(r.isError, true);
+        assert.match(r.content[0].text, /already exists/);
+        assert.equal(read('taken.html'), 'keep me');
+
+        fs.writeFileSync(path.join(dir, 'no-mode.md'), '# No mode\n');
+        const nothing = await result<{ exported: boolean; reason: string }>(
+            'redline_document', { path: 'no-mode.md', ref: 'old.md' });
+        assert.equal(nothing.exported, false);
+        assert.match(nothing.reason, /no Mode/);
+    });
+
+    it('scaffolds a theme folder and lists what it wrote', async () => {
+        const res = await result<{ theme: string; directory: string; files: string[] }>(
+            'scaffold_theme', { folder: 'acme' });
+        assert.equal(res.theme, 'acme');
+        assert.equal(res.directory, path.join(dir, 'acme'));
+        for (const file of ['theme.json', 'README.md', 'sample acme.md', 'css/theme.css']) {
+            assert.ok(res.files.includes(file), `${file} missing from ${res.files.join(', ')}`);
+            assert.ok(fs.existsSync(path.join(res.directory, file)), file);
+        }
+        const again = await call('scaffold_theme', { folder: 'acme' });
+        assert.equal(again.isError, true);
+        assert.match(again.content[0].text, /is not empty/);
+    });
+
+    it('keeps the CLI\'s reading of the folder name as written', async () => {
+        const r = await call('scaffold_theme', { folder: 'acme/..' });
+        assert.equal(r.isError, true);
+        assert.match(r.content[0].text, /Invalid theme name/);
+    });
+
+    it('refuses a path, ref or folder that starts with "-" before the CLI runs', async () => {
+        const attempts: [string, Record<string, unknown>][] = [
+            ['lint_document', { path: '--watch.md' }],
+            ['lint_document', { path: 'bad.md', skip: ['--output=x'] }],
+            ['redline_document', { path: '-new.md', ref: 'old.md' }],
+            ['redline_document', { path: 'new.md', ref: '--output=x' }],
+            ['redline_document', { path: 'new.md', ref: '-x' }],
+            ['redline_document', { path: 'new.md', ref: 'old.md', output: '-o.html', mode: ['html'] }],
+            ['redline_document', { path: 'new.md', ref: 'old.md', theme: '--release' }],
+            ['redline_document', { path: 'new.md', ref: 'old.md', themePath: ['ok', '--open'] }],
+            ['redline_document', { path: 'new.md', ref: 'old.md', pdfVariant: '--watch' }],
+            ['scaffold_theme', { folder: '-t' }],
+            ['scaffold_theme', { folder: '--setup' }],
+        ];
+        const runs = spawned.length;
+        for (const [tool, args] of attempts) {
+            const r = await call(tool, args);
+            assert.equal(r.isError, true, `${tool} ${JSON.stringify(args)}`);
+            assert.match(r.content[0].text, /starts with "-"/, `${tool} ${JSON.stringify(args)}`);
+        }
+        assert.equal(spawned.length, runs, 'no CLI run for any of them');
     });
 });
 

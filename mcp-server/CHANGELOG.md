@@ -8,6 +8,21 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-22
+
+### Added
+
+- `lint_document`: the CLI's `--lint` findings, each with its rule, its message
+  and, where known, the line in the document.
+- `redline_document`: a redline against an older copy or a git ref (`--diff`),
+  with the files written and the counts of added, removed and changed blocks.
+  An explicit `output` gets the checks `export_document` gives one.
+- `scaffold_theme`: a new theme folder to edit (`--init-theme`), with the list
+  of files written.
+- The three declare an output schema and return structured content. A path, ref,
+  folder or other string argument of theirs that starts with `-` is refused
+  before the CLI runs.
+
 ## [0.2.1] - 2026-12-07
 
 ### Security

@@ -157,6 +157,13 @@ export function parseWouldWrite(stdout: string): { path: string; overwriting: bo
     return out;
 }
 
+/** What a `--diff` run says it found, or null when it said nothing of the kind. */
+export function parseRedline(stdout: string):
+    { comparedWith: string; changes: { added: number; removed: number; changed: number } } | null {
+    const m = /Redline\s*:\s*(\d+) added, (\d+) removed, (\d+) changed, against (.+?)\s*$/m.exec(stdout);
+    return m ? { comparedWith: m[4], changes: { added: Number(m[1]), removed: Number(m[2]), changed: Number(m[3]) } } : null;
+}
+
 /** Every `WARNING:` line, without the timestamp and icon the logger puts in front. */
 export function parseWarnings(text: string): string[] {
     const out: string[] = [];

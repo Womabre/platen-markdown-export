@@ -1,7 +1,7 @@
 {
   "name": "platen-markdown-export-mcp",
-  "version": "0.2.1",
-  "description": "MCP server for platen-markdown-export: export, validate and inspect Markdown documents, list themes, styles and templates, and scaffold new documents from an AI client.",
+  "version": "0.3.0",
+  "description": "MCP server for platen-markdown-export: export, validate, lint, redline and inspect Markdown documents, list themes, styles and templates, and scaffold new documents and themes from an AI client.",
   "license": "MIT",
   "private": true,
   "type": "commonjs",

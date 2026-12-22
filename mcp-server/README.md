@@ -47,6 +47,9 @@ or run the CLI's `--setup` once.
 | `list_themes` / `list_styles` / `list_templates` | What `Theme`, `Style` and `create_document`'s `template` accept. | Nothing |
 | `check_setup` | Whether WeasyPrint, Chromium and draw.io are installed. | Nothing |
 | `create_document` | A new `.md` with a full frontmatter block, optionally from a template and `answers`. | The new file. Never overwrites unless `overwrite` is set. |
+| `lint_document` | Structural findings (skipped heading levels, missing alt text, broken links and more), each with its rule and, where known, its line. `skip` leaves rules out. | Nothing |
+| `redline_document` | A redline against `ref`: a git ref (`HEAD~1`, a tag) or an older copy of the document. Returns the files and what was added, removed and changed. | `<name>_Rev<r>_redline.pdf` / `.html`, never the source. |
+| `scaffold_theme` | A new theme folder, copied from the default theme, ready to edit. | The new `folder`, which must be new or empty. |
 
 Resource: `platen://frontmatter-schema`, the JSON Schema of every frontmatter key.
 
@@ -57,6 +60,11 @@ extension, never replaces an existing file without `overwrite: true`, and an
 export never lands on the source document, symlinks and case-insensitive names
 included. `mode: ["debug"]` also keeps the intermediate HTML beside the
 document.
+
+`lint_document`, `redline_document` and `scaffold_theme` also return their
+result as structured content, described by each tool's output schema, and
+refuse any argument that starts with `-`, so a value is never read as a CLI
+option. `redline_document` gives an explicit `output` the same checks as above.
 
 A cancelled call, or a server that is stopped, ends the CLI run and everything
 it started (WeasyPrint, Chromium). Cutting a release (`release: true`) writes to the source
