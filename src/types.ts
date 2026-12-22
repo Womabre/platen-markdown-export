@@ -1,5 +1,6 @@
 // ── Shared types ──────────────────────────────────────────────────────────────
 
+import type { OutputPattern } from './output-pattern';
 import type { LintRule } from './lint';
 import type { Batch } from './batch';
 
@@ -299,6 +300,8 @@ export interface FrontmatterData {
      * when nobody chose one (audience.ts).
      */
     audience: string | null;
+    /** `Output Pattern`: how the output is named (output-pattern.ts). Null for the default name. */
+    outputPattern: string | null;
     /** The document's own `Audience`, a config default included. The one an export's file name does not mark. */
     documentAudience: string | null;
     /** Deepest heading level (1–6) listed in the TOC; null = every level. */
@@ -419,6 +422,8 @@ export interface ParsedArgs {
      * document. The source document is opened read-only for the run.
      */
     diff: string | null;
+    /** `--output-pattern`, already checked. Wins over the `Output Pattern` key. Null when not given. */
+    outputPattern: OutputPattern | null;
     /** `--audience`: who this export is for. Wins over the `Audience` key. Null when not given. */
     audience: string | null;
     /**

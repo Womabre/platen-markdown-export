@@ -49,6 +49,7 @@ The decision half of `main()`, with no I/O: theme-name precedence (`--theme`, th
 
 - `resolveExportPlan` throws `ExitError` for usage errors and resolves both output paths up front, so a bad path fails before the diagram work.
 - The overwrite guard in `outputPathFor` stops an export writing over the user's own source document (reachable with an `.html` input in html mode and no revision). It is a data-loss guard, tested in `src/tests/plan.test.ts`.
+- An output pattern (`output-pattern.ts`) replaces the default name, never the folder. Its values come from the document, so `nameSafe` cleans every value and then the whole name: a `Title` may not leave the folder or name a Windows device. `_redline` is added after it, and an audience the pattern does not mention is added to it, so two exports for two audiences cannot land on one file.
 
 ## Export execution (`executeExport` in `index.ts`)
 

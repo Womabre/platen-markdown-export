@@ -12,7 +12,7 @@ import * as path                    from 'path';
 const { version: APP_VERSION } = require('../package.json') as { version: string };
 import { parseArgs, resolveThemeRoots } from './cli';
 import { buildPreviewCover } from './preview-cover';
-import { resolveExportPlan, resolveThemeName, resolveInputPaths, type ExportPlan } from './plan';
+import { resolveExportPlan, resolveThemeName, resolveInputPaths, baseNameOf, type ExportPlan } from './plan';
 import { log, logResult }            from './logger';
 import { extractFrontmatter, isReleasedStatus } from './frontmatter';
 import { convertMarkdownToHtml, countReviewMarks } from './markdown';
@@ -53,6 +53,7 @@ import { startWatch }             from './watch';
 import { spawn } from 'child_process';
 import { nonNodeChildEnv } from './childenv';
 import { sameAudience }             from './audience';
+import { outputNameFrom, parseOutputPattern, type OutputPattern } from './output-pattern';
 import { validate }                 from './validate';
 import { writeFileAtomic }          from './fsutil';
 import { summarizePdf }             from './pdfinfo';
@@ -663,7 +664,7 @@ async function reportLint(o: {
  */
 export async function main(opts: { inWatch?: boolean; argv?: string[]; now?: Date } = {}): Promise<ExportResult> {
     const now = opts.now ?? new Date();
-    const { inputFile, batch, stylesheetPath: cliStylesheet, theme: cliTheme, mode: cliMode, output: cliOutput, dpi: cliDpi, pdfVariant: cliPdfVariant, infographicIcons: cliInfographicIcons, quiet, open, noBump, release, tag, noRevisionBump, setup, checkSetup, json, watch, dryRun, clearCache: clearCacheFlag, strict, inspect, previewCover, remoteImages, releaseNote, themePaths, lint, lintSkip, diff, audience: cliAudience } = parseArgs(opts.argv);
+    const { inputFile, batch, stylesheetPath: cliStylesheet, theme: cliTheme, mode: cliMode, output: cliOutput, dpi: cliDpi, pdfVariant: cliPdfVariant, infographicIcons: cliInfographicIcons, quiet, open, noBump, release, tag, noRevisionBump, setup, checkSetup, json, watch, dryRun, clearCache: clearCacheFlag, strict, inspect, previewCover, remoteImages, releaseNote, themePaths, lint, lintSkip, diff, audience: cliAudience, outputPattern: cliPattern } = parseArgs(opts.argv);
     // `--lint --json` is read by a program: stdout carries the document and nothing else.
     setQuiet(quiet || (lint && json));
     // Per run, so a --watch loop judges each export on its own rather than
@@ -816,11 +817,17 @@ export async function main(opts: { inWatch?: boolean; argv?: string[]; now?: Dat
     // front: a typo should cost a second, not a full export.
     validateDocumentColors(fm);
 
+    const audienceMark = sameAudience(fm.audience, fm.documentAudience) ? null : fm.audience;
+    // `--output` names the file itself, so a pattern under it is not even read.
+    const pattern = cliOutput ? null
+        : cliPattern ?? (fm.outputPattern === null ? null : parseOutputPattern(fm.outputPattern, 'Output Pattern'));
+
     // Everything from here to the output paths is decision-making with no I/O,
     // so it lives in plan.ts where it can be tested on its own.
     const ordinaryPlan = resolveExportPlan({
         inputFile, htmlFile, revision,
-        audienceMark: sameAudience(fm.audience, fm.documentAudience) ? null : fm.audience,
+        audienceMark,
+        patternName: pattern && patternNameFor(pattern, fm, htmlFile, audienceMark),
         cliTheme, fmTheme: theme,
         cliStylesheet, themeStylesheetFile: activeTheme.stylesheetFile,
         cliMode, fmMode: fm.mode,
@@ -1174,6 +1181,16 @@ function logDefaultsUsed(defaults: FrontmatterDefaults, markdownFile: string | n
     for (const [file, keys] of byFile) log(`Frontmatter defaults from ${file}: ${keys.join(', ')}`);
 }
 
+/** The name `pattern` gives this document's output, the audience added when the pattern leaves it out. */
+function patternNameFor(pattern: OutputPattern, fm: FrontmatterData, htmlFile: string, audienceMark: string | null): string {
+    const saysAudience = pattern.parts.some(p => 'token' in p && p.token === 'audience');
+    return outputNameFrom(pattern, {
+        name: baseNameOf(htmlFile), title: fm.title, revision: fm.revision, status: fm.status,
+        date: fm.revisions.at(-1)?.date || fm.date || new Date(),
+        audience: fm.audience, profile: null, lang: fm.lang,
+    }, saysAudience ? null : audienceMark);
+}
+
 export function describeDocument(fm: FrontmatterData, file: string | null, now: Date = new Date(), reviewMarks = 0): Record<string, unknown> {
     const last = fm.revisions.at(-1) ?? null;
     return {
@@ -1188,6 +1205,7 @@ export function describeDocument(fm: FrontmatterData, file: string | null, now: 
         theme:    fm.theme,
         style:    fm.style,
         audience: fm.audience,
+        outputPattern: fm.outputPattern,
         revisionsVisible: fm.revisionsVisible,
         revisions: fm.revisions,
         approvals: fm.approvals,

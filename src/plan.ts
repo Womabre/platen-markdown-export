@@ -25,6 +25,8 @@ export interface ExportPlanInput {
     revision: string | null;
     /** An audience other than the document's own: becomes the `_<audience>` output suffix. */
     audienceMark?: string | null;
+    /** The name an output pattern gives, without its extension. It replaces the default name, suffixes included. */
+    patternName?: string | null;
     cliTheme: string | null;
     fmTheme: string | null;
     cliStylesheet: string | null;
@@ -99,6 +101,14 @@ export function resolveStylesheet(
     return { path: null, label: 'not provided' };
 }
 
+/** The input's own name, without its extension: what a derived output name starts with. */
+export function baseNameOf(htmlFile: string): string {
+    // Both strips are anchored to the end. An unanchored `.replace('.html', '')`
+    // removes the FIRST occurrence, so `my.html.notes.md` derived the output name
+    // `my.notes.html.pdf` — the extension eaten out of the middle of the name.
+    return path.basename(htmlFile).replace(/_v[\d.]+\.html$/, '.html').replace(/\.html$/, '');
+}
+
 /**
  * Derives the output path for one mode, refusing to write over the input.
  *
@@ -109,22 +119,23 @@ export function resolveStylesheet(
  */
 export function outputPathFor(
     mode: string,
-    opts: Pick<ExportPlanInput, 'inputFile' | 'htmlFile' | 'revision' | 'audienceMark' | 'cliOutput'>,
+    opts: Pick<ExportPlanInput, 'inputFile' | 'htmlFile' | 'revision' | 'audienceMark' | 'patternName' | 'cliOutput'>,
 ): string {
-    const { inputFile, htmlFile, revision, audienceMark, cliOutput } = opts;
+    const { inputFile, htmlFile, revision, audienceMark, patternName, cliOutput } = opts;
 
     const out = (() => {
         if (cliOutput) return cliOutput;
-        // Both strips are anchored to the end. An unanchored `.replace('.html', '')`
-        // removes the FIRST occurrence, so `my.html.notes.md` derived the output name
-        // `my.notes.html.pdf` — the extension eaten out of the middle of the name.
-        const base = path.basename(htmlFile).replace(/_v[\d.]+\.html$/, '.html').replace(/\.html$/, '');
+        const base = baseNameOf(htmlFile);
         const dir  = path.dirname(htmlFile);
         const ext  = mode === 'html' ? 'html' : 'pdf';
+        if (patternName) return path.join(dir, `${patternName}.${ext}`);
         return path.join(dir, `${base}${revision ? `_Rev${revision}` : ''}${audienceMark ? `_${audienceMark}` : ''}.${ext}`);
     })();
 
-    if (path.resolve(out) === path.resolve(inputFile))
+    // A pattern can spell the input's name in another casing or another Unicode
+    // form, and most Macs and every Windows disk take that for the same file.
+    const sameFile = (p: string): string => path.resolve(patternName ? p.normalize('NFC').toLowerCase() : p);
+    if (sameFile(out) === sameFile(inputFile))
         throw new ExitError(
             `Error: output path would overwrite the input file: ${out}\n` +
             'Use --output to choose a different path, or add a Revision to the frontmatter.',

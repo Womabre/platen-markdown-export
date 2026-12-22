@@ -321,6 +321,17 @@ function readAudience(raw: unknown): string | null {
     return audience;
 }
 
+/** `Output Pattern`, as text. Its tokens are checked when a file is named after it (output-pattern.ts). */
+function readOutputPattern(raw: unknown): string | null {
+    if (raw == null || raw === '') return null;
+    if (typeof raw === 'object') {
+        log('WARNING: Output Pattern must be text in quotes, e.g. "{title}_Rev{revision}" '
+            + '(YAML reads a bare { as a mapping); ignoring');
+        return null;
+    }
+    return `${raw as string}`;
+}
+
 /** Deepest heading level shown in the TOC. Out-of-range values warn and disable the limit. */
 function parseTocDepth(raw: unknown): number | null {
     if (raw == null || raw === '') return null;
@@ -573,7 +584,7 @@ export function extractFrontmatter(
         numberedHeadings: false, runningHeader: false,
         listOfTables: false, listOfFigures: false,
         watermark: null, codeLineNumbers: false, copyButtons: true, trademarkSymbols: false, classification: null,
-        variables: {}, variablesFile: null, approvals: [], documentRegister: false, audience: null, documentAudience: null, attachSource: false, pdfForms: false, tocDepth: null, pdfVariant: null, pageSize: null, margins: null,
+        variables: {}, variablesFile: null, approvals: [], documentRegister: false, audience: null, documentAudience: null, outputPattern: null, attachSource: false, pdfForms: false, tocDepth: null, pdfVariant: null, pageSize: null, margins: null,
         orientation: 'portrait',
         coverPage: true, footerLogo: null, coverSlogan: null,
         coverAddress: null, coverFooterLogo: null, coverTitleColor: null,
@@ -707,6 +718,7 @@ export function extractFrontmatter(
         pdfForms:         parseSwitch('PDF Forms', at('PDF Forms')),
         audience:         documentAudience,
         documentAudience,
+        outputPattern:    readOutputPattern(at('Output Pattern')),
         tocDepth:         parseTocDepth(at('TOC Depth')),
         pdfVariant:       parsePdfVariant(at('PDF Variant')),
         pageSize:         parsePageSize(at('Page Size')),

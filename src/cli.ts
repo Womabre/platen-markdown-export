@@ -15,6 +15,7 @@ import { LINT_RULES, parseLintSkip, type LintRule } from './lint';
 import { scaffoldTheme } from './theme-scaffold';
 import { assertBatchable, isBatch, splitInputs, type Batch } from './batch';
 import { notAnAudience, parseAudience } from './audience';
+import { parseOutputPattern, type OutputPattern } from './output-pattern';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { version } = require('../package.json') as { version: string };
@@ -119,6 +120,14 @@ Options:
                            a bar in the margin. Written beside the normal
                            output as <name>_Rev<r>_redline.<ext>; the source
                            document is never modified
+      --output-pattern <pattern>
+                           Name the output after the document instead of
+                           <name>_Rev<revision>: {name}, {title}, {revision},
+                           {status}, {date}, {audience}, {profile} and {lang}
+                           are filled in, e.g. "{title} - {date}". It stays
+                           next to the input and takes the extension of the
+                           mode. Overrides the Output Pattern frontmatter
+                           field; not with --output
       --audience <name>    Export for one audience: a "::: only a, b" block is in
                            the output when <name> is one of its names, and a
                            "::: except a" block unless it is. Overrides the
@@ -212,7 +221,7 @@ Exit codes:
 const VALUE_FLAGS = ['-i', '--input', '-s', '--stylesheet', '-o', '--output', '--theme', '--mode', '--dpi',
                      '--pdf-variant', '--infographic-icons', '--theme-path', '--release-note', '--answers',
                      '--template', '--template-path', '--lint-skip', '--diff', '--init-theme',
-                     '--preview-kit', '--preview-format', '--audience'];
+                     '--preview-kit', '--preview-format', '--audience', '--output-pattern'];
 
 interface ArgToken {
     /** The option itself, with any `=value` split off. */
@@ -516,6 +525,7 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
     let lintSkipRaw: string | null = null;
     let diff:        string | null = null;
     let audienceRaw: string | null = null;
+    let outputPattern: OutputPattern | null = null;
     let lint                      = false;
     const themePaths: string[] = [];
     let quiet                     = false;
@@ -571,6 +581,7 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
             case '--release-note':          releaseNote = required(flag, value); break;
             case '--lint-skip':             lintSkipRaw = required(flag, value); break;
             case '--diff':                  diff        = required(flag, value); break;
+            case '--output-pattern':        outputPattern = parseOutputPattern(required(flag, value)); break;
             case '--audience':              audienceRaw = required(flag, value); break;
             case '--lint':                  lint        = bare(flag, value); break;
 
@@ -633,7 +644,7 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
                  clearCache: clearCacheFlag, strict: false, inspect: false,
                  previewCover: false, remoteImages: true,
                  releaseNote: null, themePaths, pdfVariant: null, infographicIcons: null,
-                 lint: false, lintSkip: [], diff: null, audience: null };
+                 lint: false, lintSkip: [], diff: null, audience: null, outputPattern: null };
     }
 
     // Positional fallback: [stylesheet] <input>...
@@ -710,6 +721,9 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
     if (audienceRaw !== null && audience === null)
         throw new ExitError(`Error: --audience ${notAnAudience(audienceRaw)}\n`, 2);
 
+    if (output !== null && outputPattern !== null)
+        throw new ExitError('Error: --output cannot be combined with --output-pattern: both name the output\n', 2);
+
     if (noRemoteImages && !previewCover)
         throw new ExitError('Error: --no-remote-images only means something with --preview-cover\n', 2);
     // A read-only question, like --inspect: anything that would write, render
@@ -717,7 +731,7 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
     if (previewCover) {
         const clash = [inspect && '--inspect', watch && '--watch', release && '--release',
                        open && '--open', output !== null && '--output', mode !== null && '--mode',
-                       audience !== null && '--audience']
+                       audience !== null && '--audience', outputPattern !== null && '--output-pattern']
             .filter((f): f is string => Boolean(f));
         if (clash.length)
             throw new ExitError(`Error: --preview-cover cannot be combined with ${clash.join(', ')}\n`, 2);
@@ -750,5 +764,5 @@ export function parseArgs(argv: string[] = process.argv.slice(2)): ParsedArgs {
              releaseNote, themePaths,
              pdfVariant: pdfVariantRaw,
              infographicIcons: infographicIconsRaw as InfographicIconProvider | null,
-             lint, lintSkip, diff, audience };
+             lint, lintSkip, diff, audience, outputPattern };
 }

@@ -140,6 +140,10 @@
       "description": "VS Code only: false keeps this document out of export-on-save.",
       "type": "boolean"
     },
+    "Output Pattern": {
+      "description": "Name of the exported file, built from {name}, {title}, {revision}, {status}, {date}, {audience}, {profile} and {lang}. Quote it: YAML reads a bare { as a mapping. --output-pattern and --output win.",
+      "type": "string"
+    },
     "PDF Variant": {
       "description": "Tags the PDF as a conformance level (PDF/A, PDF/UA, PDF/X), e.g. pdf/a-2b.",
       "enum": [

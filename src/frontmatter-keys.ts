@@ -88,6 +88,8 @@ export const FRONTMATTER_KEYS: readonly FrontmatterKeySpec[] = [
       description: 'What to export: pdf, html, debug, or a comma-separated combination. Without it the document is not exported.' },
     { key: 'Export On Save', schema: bool,
       description: 'VS Code only: false keeps this document out of export-on-save.' },
+    { key: 'Output Pattern', schema: str,
+      description: 'Name of the exported file, built from {name}, {title}, {revision}, {status}, {date}, {audience}, {profile} and {lang}. Quote it: YAML reads a bare { as a mapping. --output-pattern and --output win.' },
     { key: 'PDF Variant', schema: { enum: [...PDF_VARIANTS] },
       description: 'Tags the PDF as a conformance level (PDF/A, PDF/UA, PDF/X), e.g. pdf/a-2b.' },
     { key: 'Attach Source', schema: bool,
