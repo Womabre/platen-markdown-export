@@ -47,6 +47,7 @@ import {
 } from './markdown-extras';
 import { registerCodeTitles } from './code-titles';
 import { registerStepsLayout } from './steps';
+import { registerQrFence } from './qr';
 
 // ── CJS/ESM dual-module compatibility ────────────────────────────────────────
 // Some packages (markdown-it-anchor, markdown-it-attrs, …) ship both CJS and
@@ -812,6 +813,7 @@ async function buildRenderingParser(trademarkSymbols: boolean): Promise<Markdown
         md.use(container, t, containerConfig(t));
     }
     registerStepsLayout(md);
+    registerQrFence(md);
 
     return md;
 }

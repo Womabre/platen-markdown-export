@@ -33,6 +33,7 @@ import type { InfographicIconProvider } from './config';
 import { renderDrawioDiagrams } from './drawio';
 import { applyCaptions, markDenseTables } from './markdown-extras';
 import { buildStepsCss } from './steps';
+import { buildQrCss } from './qr';
 import { applyCallouts, checkCallouts } from './callouts';
 import { documentLabels }           from './labels';
 import { FRONT_BLOCKS_CSS, hasFrontBlocks } from './front-blocks';
@@ -298,6 +299,7 @@ export async function buildHtmlPipeline(
         hasRedline(htmlContent) ? REDLINE_CSS : '',
         hasCodeTitles(htmlContent) ? `<style>${CODE_TITLE_CSS}</style>` : '',
         buildStepsCss(htmlContent, style),
+        buildQrCss(htmlContent),
         buildPageRefCss(fm.lang),
         buildStyleOverrideCss(style),
     ].filter(Boolean).join('\n');
@@ -376,6 +378,7 @@ export async function buildHtmlExportPipeline(
         hasRedline(htmlContent) ? REDLINE_CSS : '',
         hasCodeTitles(htmlContent) ? `<style>${CODE_TITLE_CSS}</style>` : '',
         buildStepsCss(htmlContent, style, true),
+        buildQrCss(htmlContent),
         `<style>${HTML_BANNER_CSS}</style>`,
         wantsCopy ? buildCopyButtonCss(copyAccentColor(style)) : '',
         buildStyleOverrideCss(style),

@@ -195,7 +195,8 @@ export function applyCaptions(html: string, lang = 'en'): string {
     );
 
     html = html.replace(
-        /(<p>\s*<img[^>]*>\s*<\/p>\s*|<div class="diagram-figure[^"]*">\s*<img[^>]*>\s*<\/div>\s*)<p(\s[^>]*)?>Figure:\s*([\s\S]*?)<\/p>/g,
+        // The last alternative is a ```qr code, the one figure drawn as inline SVG.
+        /(<p>\s*<img[^>]*>\s*<\/p>\s*|<div class="diagram-figure[^"]*">\s*<img[^>]*>\s*<\/div>\s*|<div class="diagram-figure qr-figure">\s*<svg\b(?:(?!<\/svg>)[\s\S])*<\/svg>\s*<\/div>\s*)<p(\s[^>]*)?>Figure:\s*([\s\S]*?)<\/p>/g,
         (match, prefix: string, attrs: string | undefined, caption: string) => {
             if (attrs && attrOf(`<p${attrs}>`, 'id') === null) return match;
             figureN++;
