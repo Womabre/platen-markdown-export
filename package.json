@@ -29,6 +29,7 @@
     "@antv/infographic": "0.2.20",
     "@hpcc-js/wasm-graphviz": "1.32.0",
     "@traptitech/markdown-it-katex": "3.6.0",
+    "fflate": "0.8.4",
     "front-matter": "4.0.2",
     "github-slugger": "2.0.0",
     "highlight.js": "11.12.0",
@@ -47,6 +48,8 @@
     "markdown-it-sup": "2.0.0",
     "markdown-it-task-lists": "2.1.1",
     "mermaid": "12.4.1",
+    "numfmt": "4.1.5",
+    "sax": "1.6.1",
     "sharp": "0.35.6"
   },
   "optionalDependencies": {

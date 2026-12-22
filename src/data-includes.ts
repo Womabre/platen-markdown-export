@@ -17,6 +17,11 @@ export const TABLE_EXTENSIONS: Record<string, string | null> = {
     '.tsv': '\t',
 };
 
+/** Extensions `[!include]` reads as an Excel workbook (`workbook.ts`). */
+export const WORKBOOK_EXTENSIONS = new Set(['.xlsx', '.xlsm']);
+/** Excel's binary formats, which are refused: quoted as code they would be noise. */
+export const BINARY_WORKBOOK_EXTENSIONS = new Set(['.xls', '.xlsb']);
+
 /**
  * Splits delimited text into records of fields (RFC 4180): a field may be
  * double-quoted, and inside quotes a delimiter or a line break is data and
@@ -118,6 +123,17 @@ function isNumericColumn(rows: string[][], column: number): boolean {
 export function tableFromDelimited(text: string, delimiter: string): { markdown: string; rows: number } | null {
     const records = parseDelimited(text, delimiter);
     if (!records.length) return null;
+    const body = records.slice(1);
+    return tableFromRecords(records, column => isNumericColumn(body, column));
+}
+
+/**
+ * Rows of cell text as a Markdown pipe table, the first row the header. Every
+ * cell goes through `escapeCell`, so this is the one place data becomes markup.
+ */
+export function tableFromRecords(
+    records: string[][], isNumeric: (column: number) => boolean,
+): { markdown: string; rows: number } {
     // A loop, not `Math.max(...lengths)`: a spread of a few hundred thousand
     // rows overflows the call stack.
     let width = 0;
@@ -125,7 +141,7 @@ export function tableFromDelimited(text: string, delimiter: string): { markdown:
     const [header, ...rows] = records;
     const line = (cells: string[]): string =>
         `| ${Array.from({ length: width }, (_, i) => escapeCell(cells[i] ?? '')).join(' | ')} |`;
-    const rule = `| ${Array.from({ length: width }, (_, i) => isNumericColumn(rows, i) ? '---:' : '---').join(' | ')} |`;
+    const rule = `| ${Array.from({ length: width }, (_, i) => isNumeric(i) ? '---:' : '---').join(' | ')} |`;
     return { markdown: [line(header!), rule, ...rows.map(line)].join('\n'), rows: rows.length };
 }
 

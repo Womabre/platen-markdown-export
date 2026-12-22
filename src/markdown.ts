@@ -24,7 +24,9 @@ import { attrOf, setAttr, tagPattern } from './attributes';
 import { escHtml, extractFrontmatter, resolveRevision } from './frontmatter';
 import type { FrontmatterData, IncludedDocument } from './types';
 import { documentLabels } from './labels';
-import { TABLE_EXTENSIONS, sliceDataLines, sniffDelimiter, tableFromDelimited } from './data-includes';
+import { BINARY_WORKBOOK_EXTENSIONS, TABLE_EXTENSIONS, WORKBOOK_EXTENSIONS, sliceDataLines, sniffDelimiter,
+         tableFromDelimited, tableFromRecords } from './data-includes';
+import { WorkbookError, readWorkbookTable } from './workbook';
 import { extractRegion } from './regions';
 import { APPROVALS_DIRECTIVE, APPROVALS_OPEN, APPROVALS_CLOSE, REGISTER_OPEN, REGISTER_CLOSE,
          approvalWarnings, buildApprovalsBlock, buildRegisterBlock, describeIncludedDocument } from './front-blocks';
@@ -365,10 +367,15 @@ function fenceLines(body: string, lineCount: number): boolean[] {
     return inFence;
 }
 
-// A region name runs to the end of the directive, so it may hold a parenthesis
-// or a quote; a name the file does not have is reported, never passed over.
-const INCLUDE_RE =
-    /^[ \t]*\[!include\]\(([^)#"']+?)(?:(#L\d+(?:-L?\d+)?)|#region=([^\r\n]*?))?(?:[ \t]+["']([^"']*)["'])?\)[ \t]*$/gim;
+// Two shapes: a workbook with a sheet reference, and any other file with a line
+// range or a region. A sheet or region name runs to the end of the directive, so
+// it may hold a parenthesis or a quote (`BOM (2)` is what Excel calls a copied
+// sheet); a name the file does not have is reported, never passed over.
+const INCLUDE_RE = new RegExp(
+    String.raw`^[ \t]*\[!include\]\((?:`
+    + String.raw`([^)#"']+?\.xls[bmx]?)(?:#([^\r\n]*?))?`
+    + String.raw`|([^)#"']+?)(?:(#L\d+(?:-L?\d+)?)|#region=([^\r\n]*?))?`
+    + String.raw`)(?:[ \t]+["']([^"']*)["'])?\)[ \t]*$`, 'gim');
 
 /**
  * Replaces `[!include](path/to/file.md)` directives with the content of the
@@ -422,9 +429,9 @@ export function resolveIncludes(
     if (!/\[!include\]/i.test(body)) return body;
     return outsideFences(body, text => text.replace(
         INCLUDE_RE,
-        (_match, filePath: string, fragment: string | undefined, region: string | undefined,
-            langOverride: string | undefined) => {
-            const absPath = path.resolve(baseDir, filePath.trim());
+        (_match, workbook: string | undefined, reference: string | undefined, filePath: string | undefined,
+            fragment: string | undefined, region: string | undefined, langOverride: string | undefined) => {
+            const absPath = path.resolve(baseDir, (workbook ?? filePath!).trim());
             const range   = parseLineRange(fragment);
             const lang    = langOverride?.trim() || null;
 
@@ -447,6 +454,10 @@ export function resolveIncludes(
             deps?.add(absPath);
 
             const ext = path.extname(absPath).toLowerCase();
+
+            if (WORKBOOK_EXTENSIONS.has(ext) || BINARY_WORKBOOK_EXTENSIONS.has(ext)) {
+                return includeAsWorkbook(absPath, reference, lang) ?? _match;
+            }
 
             // A data file is rendered as the table it is. A language title still
             // quotes it as source: `[!include](parts.csv "csv")`.
@@ -608,6 +619,33 @@ function includeAsTable(
     }
     log(`Including as table: ${absPath}${excerptLabel(range, region)} [${table.rows} rows]`);
     return `\n${table.markdown}\n`;
+}
+
+/**
+ * Renders a sheet of an Excel workbook, or a range of it, as a Markdown table.
+ * Returns null, after a warning, when it cannot: the directive then stays as
+ * written, as it does for a missing file.
+ */
+function includeAsWorkbook(absPath: string, reference: string | undefined, lang: string | null): string | null {
+    try {
+        if (BINARY_WORKBOOK_EXTENSIONS.has(path.extname(absPath).toLowerCase()))
+            throw new WorkbookError('this is an older binary Excel format; save it as .xlsx and include that');
+        if (lang) throw new WorkbookError('a workbook has no source to quote; leave out the language title');
+
+        const data  = readWorkbookTable(absPath, reference);
+        const table = tableFromRecords(data.records, column => data.numeric[column]!);
+        for (const warning of data.warnings) log(`WARNING: ${absPath} (sheet ${data.sheet}): ${warning}`);
+        // Hidden rows and columns are in the table, as they are in the range the
+        // author named, so the progress line says so.
+        const hidden = data.hiddenRows + data.hiddenColumns
+            ? `, ${data.hiddenRows} hidden rows and ${data.hiddenColumns} hidden columns included` : '';
+        log(`Including as table: ${absPath} (sheet ${data.sheet}) [${table.rows} rows${hidden}]`);
+        return `\n${table.markdown}\n`;
+    } catch (err) {
+        if (!(err instanceof WorkbookError)) throw err;
+        log(`WARNING: Cannot include ${absPath}: ${err.message}`);
+        return null;
+    }
 }
 
 // All keys from ADMONITION_ALIASES — every alias needs its own container rule.

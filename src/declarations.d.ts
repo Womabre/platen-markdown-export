@@ -62,3 +62,19 @@ declare module 'markdown-it-ins' {
     export default plugin;
     export = plugin;
 }
+
+/** The part of `sax` that workbook.ts uses. The package ships no types. */
+declare module 'sax' {
+    interface SAXParser {
+        onerror: (err: Error) => void;
+        ondoctype: (doctype: string) => void;
+        onattribute: (attribute: { name: string; value: string }) => void;
+        onopentag: (tag: { name: string; attributes: Record<string, string> }) => void;
+        onclosetag: (name: string) => void;
+        ontext: (text: string) => void;
+        oncdata: (text: string) => void;
+        write(chunk: string): SAXParser;
+        close(): SAXParser;
+    }
+    export function parser(strict: boolean): SAXParser;
+}

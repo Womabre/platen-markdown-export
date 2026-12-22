@@ -71,6 +71,15 @@ The doing half. `main()` parses, resolves and validates, then hands a resolved `
 - **Git gets an argument array.** `readOldRevision` refuses a value starting with `-` or containing `:` before git runs, verifies the ref to a commit id, and joins the path to that id.
 - **Frontmatter is not compared** and the old revision's frontmatter is discarded.
 
+## Workbook includes (`workbook.ts`)
+
+`[!include](bom.xlsx)` unpacks with `fflate`, reads the XML with `sax`, applies number formats with `numfmt`, and hands rows of text to `tableFromRecords` (`data-includes.ts`), the one place data becomes markup.
+
+- **A workbook is untrusted, so memory is bounded before it is spent** (`LIMITS`). The size of a part is judged from the zip directory before it is unpacked. An entry that lies about its size is cut off at the size it claims, because `fflate` inflates into a buffer of that length and never grows it; an upgrade of `fflate` has to keep that, and the "lies about its size" test in `src/tests/xlsx-include.test.ts` is what notices.
+- **Text is counted as shown, not as stored**: one long shared string can be used by every cell of a sheet.
+- **Why no spreadsheet library**: includes resolve synchronously under CommonJS on Node 20, and the readers that were compared (December 2026) are asynchronous or ESM-only and take no size limits.
+- Every refusal is a `WorkbookError`, which `includeAsWorkbook` turns into a WARNING. Any other exception is a bug and is not caught.
+
 ## Lint (`lint.ts`)
 
 `--lint` stops after the Markdown render and before any diagram, image or output work, like `--inspect`. `lintRenderedHtml` reads the rendered HTML, so it sees what an export would see (includes resolved, captions applied). Each finding is a `WARNING: lint(<rule>): ...`, which is what makes `--strict` exit 6.
