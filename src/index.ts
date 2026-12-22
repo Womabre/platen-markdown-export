@@ -563,6 +563,7 @@ async function reportDryRun(o: {
     fm: FrontmatterData;
     /** The text to render: the document's, or its redline. */
     renderSource: string | undefined;
+    redline: Redline | null;
     modes: string[];
     htmlOutputFile: string | null;
     pdfOutputFile: string | null;
@@ -571,7 +572,7 @@ async function reportDryRun(o: {
 
     if (o.isMarkdownInput && o.markdownFile) {
         // No dependency accumulator: a dry run reports nothing to watch.
-        const rendered = await convertMarkdownToHtml(o.inputFile, o.renderSource, o.fm);
+        const rendered = await convertMarkdownToHtml(o.inputFile, o.renderSource, o.fm, undefined, { audience: o.redline?.audience });
         checkLocalImages(rendered, o.htmlFile);
         checkCallouts(rendered);
 
@@ -912,7 +913,7 @@ export async function main(opts: { inWatch?: boolean; argv?: string[]; now?: Dat
     if (dryRun) {
         await reportDryRun({
             isMarkdownInput, inputFile, htmlFile, markdownFile, fm,
-            renderSource, modes, htmlOutputFile, pdfOutputFile,
+            renderSource, redline, modes, htmlOutputFile, pdfOutputFile,
         });
         assertNoWarnings(strict);
         log('=== Export finished ===');
@@ -926,7 +927,7 @@ export async function main(opts: { inWatch?: boolean; argv?: string[]; now?: Dat
     }
 
     return executeExport({
-        inputFile, htmlFile, markdownFile, isMarkdownInput, fm, source, renderSource,
+        inputFile, htmlFile, markdownFile, isMarkdownInput, fm, source, renderSource, redline,
         stylesheetPath, plan, weasyprintPath, open, strict, now,
         releaseTag: releaseTag && { ...releaseTag, note: releaseNote },
     });
@@ -946,6 +947,7 @@ interface ExecuteOptions {
      * of a `--diff` run. Absent, the source's content is rendered.
      */
     renderSource?: string;
+    redline?: Redline | null;
     stylesheetPath: string | null;
     plan: ExportPlan;
     /** Non-null whenever the plan includes a PDF mode. */
@@ -1053,7 +1055,7 @@ export async function executeExport(o: ExecuteOptions): Promise<ExportResult> {
     // computed above, and this is the only reason the document had to be read
     // three times per export.
     const rawHtmlContent = isMarkdownInput
-        ? await convertMarkdownToHtml(inputFile, o.renderSource ?? source?.content, fm, dependencies)
+        ? await convertMarkdownToHtml(inputFile, o.renderSource ?? source?.content, fm, dependencies, { audience: o.redline?.audience })
         : null;
 
     const preRenderContent = rawHtmlContent ?? fs.readFileSync(htmlFile, 'utf8');

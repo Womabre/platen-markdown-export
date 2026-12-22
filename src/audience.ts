@@ -277,11 +277,6 @@ export interface AudienceFilterOptions {
      * containers, with `map`s that count its lines as `split('\n')` does.
      */
     parse: (body: string) => Token[];
-    /**
-     * What keeps two blocks apart where one was taken out. `''` is a plain
-     * blank line, for a text that is compared before it is rendered.
-     */
-    separator?: string;
     /** Raise no warning, for a text whose problems are not this document's. */
     silent?: boolean;
 }
@@ -306,14 +301,21 @@ export class AudienceFilter {
      * markers of the ones it may.
      *
      * @param where The file the text came from, for the warnings.
-     * @param range Keep only these lines (1-indexed, inclusive) of the result.
-     *              They are counted in `body`, and the filter still reads all of
-     *              it: an excerpt that starts inside a block has no marker of
-     *              its own to say so.
+     * @param how.range Keep only these lines (1-indexed, inclusive) of the
+     *              result. They are counted in `body`, and the filter still
+     *              reads all of it: an excerpt that starts inside a block has no
+     *              marker of its own to say so.
+     * @param how.separator What keeps two blocks apart where one was taken out.
+     *              `''` is a plain blank line, for a text that is compared
+     *              before it is rendered.
      */
-    apply(body: string, where: string, range: { from: number; to: number } | null = null): string {
+    apply(
+        body: string,
+        where: string,
+        { range = null, separator = AUDIENCE_SEPARATOR }: { range?: { from: number; to: number } | null; separator?: string } = {},
+    ): string {
         const lines = body.split('\n');
-        const kept: Array<string | null> = /:{3}[ \t]*(?:only|except)/i.test(body) ? this.cut(body, lines, where) : lines;
+        const kept: Array<string | null> = /:{3}[ \t]*(?:only|except)/i.test(body) ? this.cut(body, lines, where, separator) : lines;
         return (range ? kept.slice(range.from - 1, range.to) : kept).filter(l => l !== null).join('\n');
     }
 
@@ -351,7 +353,7 @@ export class AudienceFilter {
     }
 
     /** One entry per line of the body: the line, its replacement, or null when it is gone. */
-    private cut(body: string, lines: string[], where: string): Array<string | null> {
+    private cut(body: string, lines: string[], where: string, separator: string): Array<string | null> {
         const tokens = this.options.parse(body);
         const cuts: Cut[] = [];
         const gone = new Array<boolean>(lines.length).fill(false);   // content that must not be seen
@@ -423,7 +425,7 @@ export class AudienceFilter {
         ].sort((a, b) => a.first - b.first);
 
         this.warnAboutStrays(lines, all, code, where);
-        const out = this.replace(lines, all, new Set(holders.filter(h => h.item).map(h => h.first)));
+        const out = this.replace(lines, all, separator, new Set(holders.filter(h => h.item).map(h => h.first)));
 
         // An ordered list that lost its first item still starts where it did.
         for (const { start, items } of numbered) {
@@ -437,13 +439,13 @@ export class AudienceFilter {
     }
 
     /** Drops the cut lines, leaving a separator only where two blocks would run together. */
-    private replace(lines: string[], cuts: Cut[], itemStarts: ReadonlySet<number>): Array<string | null> {
+    private replace(lines: string[], cuts: Cut[], separator: string, itemStarts: ReadonlySet<number>): Array<string | null> {
         const out: Array<string | null> = [...lines];
         const isCut = new Array<boolean>(lines.length).fill(false);
         for (const { first, last } of cuts) { out.fill(null, first, last + 1); isCut.fill(true, first, last + 1); }
 
         for (const { first, last, prefix, item, raw } of cuts) {
-            const separated = prefix + (this.options.separator ?? AUDIENCE_SEPARATOR);
+            const separated = prefix + separator;
             if (raw) continue;
             // The marker shares its line with a bullet that stays.
             if (!isBlank(prefix)) { out[first] = separated; continue; }

@@ -445,10 +445,13 @@ describe('main() with an audience', () => {
         const f = folder('redline-none');
         const file = path.join(f, 'doc.md');
         fs.writeFileSync(path.join(f, 'old.md'), doc());
-        fs.writeFileSync(file, doc());
-        const warnings = await warningsOf(() => main({ argv: ['--quiet', '--diff', path.join(f, 'old.md'), file] }));
-        assert.equal(warnings.length, 1, warnings.join('\n'));
-        assert.match(warnings[0], /No audience chosen/);
+        fs.writeFileSync(path.join(f, 'part.md'), SIMPLE);
+        fs.writeFileSync(file, `${doc()}\n[!include](part.md)\n`);
+        for (const extra of [[], ['--dry-run']]) {
+            const warnings = await warningsOf(() => main({ argv: ['--quiet', ...extra, '--diff', path.join(f, 'old.md'), file] }));
+            assert.equal(warnings.length, 1, warnings.join('\n'));
+            assert.match(warnings[0], /No audience chosen.*3 "only" blocks/, 'the included file counts too');
+        }
     });
 
     it('lints what the audience will get', async () => {

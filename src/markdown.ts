@@ -553,7 +553,7 @@ export function resolveIncludes(
                 const visible = audience?.apply(includedBody, label) ?? includedBody;
                 if (visible !== includedBody) excerpt = regionAsShown(visible, region) ?? '';
             } else if (range) {
-                excerpt = audience?.apply(includedBody, label, range) ?? sliceLines(includedBody, range);
+                excerpt = audience?.apply(includedBody, label, { range }) ?? sliceLines(includedBody, range);
             }
             log(`Including: ${absPath}${excerptLabel(range, region)}`);
             const revision = resolveRevision(attributes);
@@ -925,13 +925,16 @@ async function buildRenderingParser(trademarkSymbols: boolean, lang = 'en', audi
  * @param options     `sourceLines` marks headings, images, tables and links
  *                    with their line in this file (see source-lines.ts). Only
  *                    `--lint` asks; an export's HTML carries no marker.
+ *                    `audience` is the filter a redline has already run the
+ *                    text through, so the blocks of the document and of its
+ *                    includes are reported once.
  */
 export async function convertMarkdownToHtml(
     mdFile: string,
     source?: string,
     frontmatter?: FrontmatterData,
     deps?: Set<string>,
-    options: { sourceLines?: boolean } = {},
+    options: { sourceLines?: boolean; audience?: AudienceFilter } = {},
 ): Promise<string> {
     const raw = source ?? fs.readFileSync(mdFile, 'utf8');
     const { body: rawBody } = frontMatter(raw);
@@ -943,7 +946,7 @@ export async function convertMarkdownToHtml(
     // struck or remarked must not be included, substituted or defined.
     // The audience before that, so a mark in a block it may not see is not counted,
     // and before the includes, so a hidden block's own are never read.
-    const audience = audienceFilter(fm.audience);
+    const audience = options.audience ?? audienceFilter(fm.audience);
     const review: ReviewTally = { marks: 0 };
     const reviewed = lowerMarks(audience.apply(rawBody, path.basename(mdFile)), review);
 

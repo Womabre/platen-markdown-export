@@ -3,6 +3,7 @@ import * as path from 'path';
 import { documentLabels } from './labels';
 import { buildRedlineLegend, redlineBody, type RedlineStats } from './redline';
 import { readOldRevision, type OldRevisionDeps } from './redline-source';
+import type { AudienceFilter } from './audience';
 import { audienceFilter } from './markdown';
 
 // ── `--diff`: from two versions of a document to the text an export renders ───
@@ -21,6 +22,8 @@ export interface Redline {
     stats: RedlineStats;
     /** What it was compared with, for the legend and the log. */
     comparedWith: string;
+    /** The filter `source` went through, for the render to go on with and report. */
+    audience: AudienceFilter;
 }
 
 /** The frontmatter block of a source, exactly as written, including its fences. */
@@ -52,10 +55,10 @@ export function buildRedline(
 ): Redline {
     const old = readOldRevision(spec, documentPath, deps);
     const now = frontMatter(current);
-    const filter = audienceFilter(audience, { separator: '' });
-    const before = audienceFilter(audience, { separator: '', silent: true }).apply(frontMatter(old.text).body, old.label);
-    const { body, stats } = redlineBody(before, filter.apply(now.body, path.basename(documentPath)));
-    filter.report();
+    const filter = audienceFilter(audience);
+    const separator = '';                // a comment would be compared, and shown as deleted text
+    const before = audienceFilter(audience, { silent: true }).apply(frontMatter(old.text).body, old.label, { separator });
+    const { body, stats } = redlineBody(before, filter.apply(now.body, path.basename(documentPath), { separator }));
 
     const l = documentLabels(lang);
     const legend = buildRedlineLegend(stats, old.label, {
@@ -64,7 +67,7 @@ export function buildRedline(
     });
     // A blank line on both sides: the legend is one HTML block, and whatever the
     // body starts with (a heading, a table) must begin a block of its own.
-    return { source: `${headOf(current, now.body)}\n${legend}\n${body}`, stats, comparedWith: old.label };
+    return { source: `${headOf(current, now.body)}\n${legend}\n${body}`, stats, comparedWith: old.label, audience: filter };
 }
 
 /**
