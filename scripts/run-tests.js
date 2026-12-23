@@ -71,12 +71,19 @@ const coverage    = process.argv.includes('--coverage') ? COVERAGE_FLAGS : [];
 // discovery on Windows reads it too.
 const emptyConfigHome = fs.mkdtempSync(path.join(require('os').tmpdir(), 'pme-config-'));
 
+// The suite never runs Chromium, and CI's test jobs have none. A developer's
+// machine usually does, so a test that needed the browser passed here and
+// failed there: 1.9.0 was tagged with one, and its release run stopped on it.
+// Point Playwright at an empty folder, so the browser is missing everywhere.
+const noBrowsers = fs.mkdtempSync(path.join(require('os').tmpdir(), 'pme-browsers-'));
+
 const result = spawnSync(
     process.execPath,
     ['--test', ...coverage, ...passthrough, ...files],
-    { stdio: 'inherit', env: { ...process.env, XDG_CONFIG_HOME: emptyConfigHome } },
+    { stdio: 'inherit', env: { ...process.env, XDG_CONFIG_HOME: emptyConfigHome, PLAYWRIGHT_BROWSERS_PATH: noBrowsers } },
 );
 fs.rmSync(emptyConfigHome, { recursive: true, force: true });
+fs.rmSync(noBrowsers, { recursive: true, force: true });
 
 if (result.error) {
     console.error(`run-tests: could not start Node — ${result.error.message}`);

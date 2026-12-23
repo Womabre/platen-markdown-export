@@ -74,6 +74,12 @@ describe('parseLintOutput', () => {
         assert.equal(reasonOf(3, '', '   0.2s  ⚠  WARNING: lint(x): y\n   0.3s  ✖  Error: Markdown file not found: /w/doc.md'),
             'Markdown file not found: /w/doc.md');
         assert.equal(reasonOf(null, '', 'spawn nope ENOENT'), 'spawn nope ENOENT');
+        // What the editor's Node prints first on Linux is not the reason.
+        assert.equal(reasonOf(2, '', [
+            '(node:4862) [SharpElectronLinux] Warning: Binaries provided by Electron for use on Linux may be incompatible with sharp',
+            '(Use `code --trace-warnings ...` to show where the warning was created)',
+            'Unknown lint rule "x" in --lint-skip.',
+        ].join('\n')), 'Unknown lint rule "x" in --lint-skip.');
         assert.equal(reasonOf(1, '', ''), 'exit 1');
         // An exit that is not success is a failure even with findings on stdout.
         reasonOf(6, answer([]));

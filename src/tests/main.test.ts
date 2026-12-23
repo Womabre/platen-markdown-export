@@ -639,11 +639,13 @@ describe('main() — --dry-run checks includes and images', () => {
     });
 
     it('passes a reference to the caption of a table and of a diagram it has not drawn', async () => {
+        // A Graphviz diagram: a Mermaid one makes the dry run ask for the
+        // browser, and `npm test` runs on machines that have none.
         const file = write('dry-ref-ok', [
             '---', 'Title: Ref', 'Theme: default', 'Style: Navy', 'Mode: html', '---',
             '# Heading', '', 'See [](#tab-a){.ref} and [](#fig-flow){.ref}.', '',
             '| a | b |', '|---|---|', '| 1 | 2 |', '', 'Table: Numbers {#tab-a}', '',
-            '```mermaid', 'graph TD; A-->B;', '```', '', 'Figure: Flow {#fig-flow}', '',
+            '```dot', 'digraph { A -> B }', '```', '', 'Figure: Flow {#fig-flow}', '',
         ].join('\n'));
         await main({ argv: ['--quiet', '--no-bump', '--dry-run', '--strict', file] });
     });

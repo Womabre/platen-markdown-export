@@ -1014,7 +1014,10 @@ function cliReason(code: number | null, text: string): string {
     // warnings the run printed on its way to failing.
     const lines = text.split('\n').map(l => l.replace(/^\s*\d+(?:\.\d+)?s\s+/, '').replace(/^[^\w"'(]+/, '').trim())
         .filter(Boolean);
-    const first = lines.find(l => !/^(?:WARNING|NOTICE):/.test(l)) ?? lines[0];
+    // Node's own warnings are not the CLI's words. In the editor on Linux,
+    // sharp prints one before anything else, and it was given as the reason.
+    const aside = /^(?:(?:WARNING|NOTICE):|\(node:\d+\) |\(Use `[^`]+ --trace-\w+)/;
+    const first = lines.find(l => !aside.test(l)) ?? lines[0];
     return first?.replace(/^Error:\s*/, '') || (code === null ? 'the CLI could not be started' : `exit ${code}`);
 }
 

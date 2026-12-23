@@ -8,6 +8,12 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **VS Code on Linux: a failed lint or cover run says why.** The editor's Node
+  prints a warning of its own before the CLI's message, and the extension gave
+  that warning as the reason in its output channel.
+
 ## [1.9.0] - 2026-12-23
 
 ### Added
