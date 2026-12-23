@@ -8,6 +8,11 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.9.1] - 2026-12-23
+
+The first published release of what 1.9.0 lists: 1.9.0 was tagged, but its
+release run failed in a test and nothing was published.
+
 ### Fixed
 
 - **VS Code on Linux: a failed lint or cover run says why.** The editor's Node
