@@ -8,6 +8,18 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+
+- **The advisories that failed CI's `npm audit --audit-level=high` are closed.**
+  es-toolkit 1.52.0 → 1.54.0 under Mermaid (GHSA-mc5p-3gj7-h877), css-what
+  8.0.0 → 8.1.0, and domutils 4.1.2 for both copies under `@antv/infographic`
+  (six denial-of-service advisories on deeply nested documents, among them
+  GHSA-42h4-gpjh-8xhf); linkedom moves 0.18.13 → 0.18.15 with them. The HTML
+  parser under linkedom still asks for domutils 3, which has no fixed release,
+  so an `overrides` entry in `package.json` gives it 4.1.2: drop that entry once
+  the parser asks for domutils 4 itself. Infographic output is unchanged, byte
+  for byte, on the default sample.
+
 ## [1.9.1] - 2026-12-23
 
 The first published release of what 1.9.0 lists: 1.9.0 was tagged, but its
