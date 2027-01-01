@@ -19,6 +19,16 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   so an `overrides` entry in `package.json` gives it 4.1.2: drop that entry once
   the parser asks for domutils 4 itself. Infographic output is unchanged, byte
   for byte, on the default sample.
+- js-yaml 3.15.2 → 3.15.3 under `front-matter` (GHSA-2xrw-5p2q-h55j), published
+  after the updates above.
+
+### Fixed
+
+- **Windows: `--setup` started from PowerShell 7 installs WeasyPrint again.** The
+  download was verified and then failed to unpack with 'Cannot find an overload
+  for "ExtractToDirectory"', because Windows PowerShell inherited PowerShell 7's
+  module path. Setup then fell back to pip, which lacks the GTK runtime, so every
+  PDF export failed.
 
 ## [1.9.1] - 2026-12-23
 

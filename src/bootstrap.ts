@@ -10,6 +10,7 @@ import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { windowsPowerShellEnv } from './childenv';
 import { findDrawioCli } from './drawio';
 import { windowsAppDir } from './fsutil';
 
@@ -43,11 +44,16 @@ const fail: (msg: string) => never = (msg) => {
  * `openCommand()` in index.ts stopped shelling out to `cmd /c start`.
  */
 function run(file: string, args: string[], opts: object = {}): string {
-    return execFileSync(file, args, { stdio: 'pipe', encoding: 'utf8', ...opts }).trim();
+    return execFileSync(file, args, { stdio: 'pipe', encoding: 'utf8', env: envFor(file), ...opts }).trim();
 }
 
 function runVisible(file: string, args: string[]): void {
-    execFileSync(file, args, { stdio: 'inherit' });
+    execFileSync(file, args, { stdio: 'inherit', env: envFor(file) });
+}
+
+/** Windows PowerShell must not inherit PowerShell 7's module path; see `windowsPowerShellEnv`. */
+export function envFor(file: string): NodeJS.ProcessEnv {
+    return file === 'powershell' ? windowsPowerShellEnv() : process.env;
 }
 
 // ── Injectable effects ────────────────────────────────────────────────────────

@@ -7,9 +7,10 @@ import {
     psSingleQuote, weasyprintWindowsUrl, WEASYPRINT_WINDOWS_ASSET,
     sha256File, verifyChecksum, ChecksumError,
     installWeasyprintWindows, installWeasyprintWindowsViaPip, runWithSudo,
-    installWeasyprintMac, BREW_CANDIDATES,
+    installWeasyprintMac, BREW_CANDIDATES, envFor, REAL_IO,
     type BootstrapIo,
 } from '../bootstrap';
+import { windowsPowerShellEnv } from '../childenv';
 
 // ── PowerShell string quoting ─────────────────────────────────────────────────
 //
@@ -548,5 +549,49 @@ describe('installWeasyprintMac', () => {
         });
         assert.doesNotThrow(() => installWeasyprintMac(io));
         assert.ok(didRun(io, '-m pip install --upgrade weasyprint'), 'the install itself still happened');
+    });
+});
+
+// ── Windows PowerShell's module path ──────────────────────────────────────────
+//
+// Started from PowerShell 7, `--setup` handed its PSModulePath to Windows
+// PowerShell 5.1, whose Expand-Archive then loaded 7's module and failed.
+
+describe('the environment Windows PowerShell is launched with', () => {
+    it('drops PSModulePath in any casing and keeps the rest', () => {
+        const env = { PSModulePath: 'a', PSMODULEPATH: 'b', Path: 'C:\\bin', TEMP: 'C:\\t' };
+        assert.deepEqual(windowsPowerShellEnv(env), { Path: 'C:\\bin', TEMP: 'C:\\t' });
+        assert.equal(env.PSModulePath, 'a', 'the input is not modified');
+    });
+
+    it('applies to powershell alone, through the real run()', () => {
+        const before = process.env.PSModulePath;
+        process.env.PSModulePath = 'from-pwsh-7';
+        try {
+            assert.equal(envFor('powershell').PSModulePath, undefined);
+            assert.equal(envFor('winget').PSModulePath, 'from-pwsh-7');
+            const print = ['-e', 'process.stdout.write(String(process.env.PSModulePath))'];
+            assert.equal(REAL_IO.run(process.execPath, print), 'from-pwsh-7');
+        } finally {
+            if (before === undefined) delete process.env.PSModulePath;
+            else process.env.PSModulePath = before;
+        }
+    });
+
+    it('reaches the powershell process itself', { skip: process.platform === 'win32' }, () => {
+        // A stand-in `powershell` on PATH that reports what it inherited.
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-powershell-'));
+        const saved = { PATH: process.env.PATH, PSModulePath: process.env.PSModulePath };
+        fs.writeFileSync(path.join(dir, 'powershell'), '#!/bin/sh\necho "[$PSModulePath]"\n', { mode: 0o755 });
+        process.env.PATH = `${dir}${path.delimiter}${saved.PATH}`;
+        process.env.PSModulePath = 'from-pwsh-7';
+        try {
+            assert.equal(REAL_IO.run('powershell', []), '[]');
+        } finally {
+            process.env.PATH = saved.PATH;
+            if (saved.PSModulePath === undefined) delete process.env.PSModulePath;
+            else process.env.PSModulePath = saved.PSModulePath;
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
     });
 });

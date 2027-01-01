@@ -13,3 +13,22 @@ export function nonNodeChildEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.Pr
     delete rest.ELECTRON_RUN_AS_NODE;
     return rest;
 }
+
+/**
+ * The environment for launching Windows PowerShell 5.1 (`powershell`).
+ *
+ * PowerShell 7 exports a `PSModulePath` that lists its own modules first, and
+ * every child inherits it, through this CLI too. Windows PowerShell then loads
+ * PowerShell 7's `Microsoft.PowerShell.Archive`, which calls a .NET overload
+ * that 5.1 does not have, and `Expand-Archive` dies with 'Cannot find an
+ * overload for "ExtractToDirectory"'. Without the variable, Windows PowerShell
+ * builds its own default path.
+ *
+ * Matched case-insensitively: a spread copy of `process.env` is a plain object
+ * and loses the case-insensitive lookup Windows gives the original.
+ */
+export function windowsPowerShellEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+    return Object.fromEntries(
+        Object.entries(env).filter(([key]) => key.toLowerCase() !== 'psmodulepath'),
+    );
+}
