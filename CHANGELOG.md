@@ -8,6 +8,8 @@ versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.9.2] - 2027-01-02
+
 ### Security
 
 - **The advisories that failed CI's `npm audit --audit-level=high` are closed.**
